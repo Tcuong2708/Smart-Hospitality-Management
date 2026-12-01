@@ -387,6 +387,7 @@ public class MobileApiController {
                 map.put("statusLabel", roomStatus.getLabel());
                 RoomType roomType = typeMap.get(r.getRoomTypeId());
                 map.put("roomType", roomType == null ? "" : roomType.getName());
+                map.put("viewDirection", r.getViewDirection() == null ? "" : r.getViewDirection());
                 map.put("maxOccupancy", roomType == null || roomType.getMaxOccupancy() == null
                         ? 1 : roomType.getMaxOccupancy());
                 map.put("statusNote", r.getStatusNote() == null ? "" : r.getStatusNote());
@@ -895,10 +896,14 @@ public class MobileApiController {
             @PathVariable Long bookingId) {
         try {
             com.votricuong.mayhotel.services.MobileTokenService.Claims claims =
-                    requireRole(authorization, Set.of(5L));
+                    requireRole(authorization, Set.of(3L, 5L, 8L));
             BookingOrder order = bookingOrderRepository.findById(bookingId)
                     .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn đặt phòng"));
-            assertOwnedBooking(claims, order);
+            if (claims.roleId() == 5L) {
+                assertOwnedBooking(claims, order);
+            } else {
+                assertReceptionCanVerify(order);
+            }
 
             int requiredGuestCount = com.votricuong.mayhotel.services.OnlineBookingPolicy.requiredIdentityVerifications(order);
             int verifiedGuestCount = Math.min(
@@ -935,10 +940,14 @@ public class MobileApiController {
             @RequestPart("selfieImage") MultipartFile selfieImage) {
         try {
             com.votricuong.mayhotel.services.MobileTokenService.Claims claims =
-                    requireRole(authorization, Set.of(5L));
+                    requireRole(authorization, Set.of(3L, 5L, 8L));
             BookingOrder order = bookingOrderRepository.findById(bookingId)
                     .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn đặt phòng"));
-            assertOwnedBooking(claims, order);
+            if (claims.roleId() == 5L) {
+                assertOwnedBooking(claims, order);
+            } else {
+                assertReceptionCanVerify(order);
+            }
 
             int requiredGuestCount = com.votricuong.mayhotel.services.OnlineBookingPolicy.requiredIdentityVerifications(order);
             if (guestIndex < 0 || guestIndex >= requiredGuestCount) {
@@ -1596,6 +1605,20 @@ public class MobileApiController {
         boolean owned = linkedToAccount || chatbotByAccountPhone;
         if (!owned) {
             throw new SecurityException("Không được truy cập đơn đặt phòng của khách hàng khác");
+        }
+    }
+
+    private void assertReceptionCanVerify(BookingOrder order) {
+        String status = order.getStatus() == null
+                ? ""
+                : order.getStatus().trim().toLowerCase(Locale.ROOT);
+        boolean pending = status.contains("pending")
+                || status.contains("reserved")
+                || status.contains("chờ nhận")
+                || status.contains("xác nhận cọc")
+                || status.contains("đã xác thực");
+        if (!pending) {
+            throw new SecurityException("Lễ tân chỉ được xác thực phiếu đang chờ nhận phòng");
         }
     }
 

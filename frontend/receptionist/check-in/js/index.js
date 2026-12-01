@@ -102,10 +102,6 @@ async function fetchCheckinData() {
                 <td class="text-center">
                     <form onsubmit="openCccdModal(event, ${item.id})" class="d-flex flex-column gap-2 p-2 rounded bg-light border">
                         ${roomSelectionHTML}
-                        <div class="form-check form-switch m-0 text-start ps-5">
-                            <input class="form-check-input cursor-pointer" type="checkbox" name="isPaidUpfront" value="true" id="checkPaid-${item.id}" ${isGuest ? 'checked' : ''}>
-                            <label class="form-check-label small fw-bold text-secondary" for="checkPaid-${item.id}" style="font-size: 0.75rem;">Thu trước 1 đêm (TM)</label>
-                        </div>
                         <button type="submit" class="btn btn-sm text-white w-100 rounded-pill fw-bold small py-1 shadow-sm border-0" style="background: linear-gradient(135deg, #C5A017, #d4af37); transition: all 0.3s;" ${!item.isVerified ? 'disabled' : ''}>
                             <i class="bi bi-check2-circle me-1"></i> Duyệt nhận phòng
                         </button>
@@ -281,7 +277,6 @@ function openCccdModal(event, id) {
     event.preventDefault();
     const form = event.target;
     const maPhong = form.querySelector('select[name="maPhong"]').value;
-    const isPaidUpfront = form.querySelector('input[name="isPaidUpfront"]').checked;
 
     if (!maPhong) {
         showAlert('Vui lòng chọn phòng trước khi check-in!', 'warning');
@@ -291,7 +286,6 @@ function openCccdModal(event, id) {
     currentCheckinId = id;
     document.getElementById('checkin-id').value = id;
     document.getElementById('checkin-room').value = maPhong;
-    document.getElementById('checkin-paid').value = isPaidUpfront;
 
     // Reset modal state
     document.getElementById('raw-data-result').value = '';
@@ -489,7 +483,6 @@ document.getElementById('btn-complete-checkin').addEventListener('click', async 
 
     const id = document.getElementById('checkin-id').value;
     const maPhong = document.getElementById('checkin-room').value;
-    const isPaidUpfront = document.getElementById('checkin-paid').value === 'true';
 
     const btn = this;
     const originalHtml = btn.innerHTML;
@@ -502,7 +495,7 @@ document.getElementById('btn-complete-checkin').addEventListener('click', async 
             headers: {
                 'Content-Type': 'application/json'
             },
-            body: JSON.stringify({ maPhong, isPaidUpfront, verifyData: data })
+            body: JSON.stringify({ maPhong, verifyData: data })
         });
 
         if (response.ok) {

@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:may_hotel_app/features/checkin/views/mobile_self_checkin_screen.dart';
 
 import '../services/mobile_operations_api.dart';
+import 'reception_booking_verification_screen.dart';
 
 class ReceptionOperationsScreen extends StatefulWidget {
   const ReceptionOperationsScreen({super.key});
@@ -43,6 +45,10 @@ class _ReceptionOperationsScreenState extends State<ReceptionOperationsScreen>
         bottom: TabBar(
           controller: _tabs,
           isScrollable: true,
+          labelColor: Colors.amber,
+          unselectedLabelColor: Colors.white70,
+          indicatorColor: Colors.amber,
+          labelStyle: const TextStyle(fontWeight: FontWeight.w700),
           tabs: const [
             Tab(text: 'Đặt trực tiếp'),
             Tab(text: 'Chờ nhận phòng'),
@@ -409,6 +415,7 @@ class _BookingListState extends State<_BookingList> {
   late Future<List<Map<String, dynamic>>> _future;
   Timer? _verificationSyncTimer;
   bool _syncing = false;
+  bool _assigningRoom = false;
 
   @override
   void initState() {
@@ -519,21 +526,41 @@ class _BookingListState extends State<_BookingList> {
             ),
             const SizedBox(height: 12),
             if (!widget.active)
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: verified
-                      ? () => _assignRoom(item)
-                      : () => _manualVerification(item),
-                  icon: Icon(
-                    verified ? Icons.key_outlined : Icons.badge_outlined,
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  FilledButton.icon(
+                    onPressed: () => _openIdentityVerification(item),
+                    icon: const Icon(Icons.face_retouching_natural),
+                    label: Text(
+                      verified
+                          ? 'Xem tiến độ xác thực AI / NFC'
+                          : 'Xác thực check-in bằng AI / NFC',
+                    ),
                   ),
-                  label: Text(
-                    verified
-                        ? 'Chọn phòng và duyệt nhận'
-                        : 'Xác thực thủ công (ngoại lệ)',
-                  ),
-                ),
+                  if (verified) ...[
+                    const SizedBox(height: 8),
+                    FilledButton.tonalIcon(
+                      onPressed: _assigningRoom
+                          ? null
+                          : () => _assignRoom(item),
+                      icon: _assigningRoom
+                          ? const SizedBox.square(
+                              dimension: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.meeting_room_outlined),
+                      label: const Text('Gán phòng và duyệt nhận'),
+                    ),
+                  ] else ...[
+                    const SizedBox(height: 6),
+                    OutlinedButton.icon(
+                      onPressed: () => _openManualException(item),
+                      icon: const Icon(Icons.assignment_late_outlined),
+                      label: const Text('Xác thực ngoại lệ tại quầy'),
+                    ),
+                  ],
+                ],
               )
             else
               Wrap(
@@ -558,129 +585,55 @@ class _BookingListState extends State<_BookingList> {
     );
   }
 
-  Future<void> _manualVerification(Map<String, dynamic> booking) async {
-    final id = int.tryParse('${booking['bookingId']}');
-    if (id == null) return;
-    final verified = int.tryParse('${booking['verifiedGuestCount']}') ?? 0;
-    final total = int.tryParse('${booking['guestCount']}') ?? 1;
-    final name = TextEditingController(
-      text: verified == 0 ? '${booking['customerName'] ?? ''}' : '',
-    );
-    final document = TextEditingController();
-    final nationality = TextEditingController(text: 'Việt Nam');
-    final reason = TextEditingController();
-    DateTime? dob;
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text('Xác thực khách ${verified + 1}/$total'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Card(
-                  color: Color(0xFFFFF3CD),
-                  child: Padding(
-                    padding: EdgeInsets.all(10),
-                    child: Text(
-                      'Chỉ dùng khi khách nước ngoài, CCCD không hợp lệ hoặc không thể xác thực qua mobile.',
-                    ),
-                  ),
-                ),
-                TextField(
-                  controller: name,
-                  maxLength: 100,
-                  decoration: const InputDecoration(labelText: 'Họ và tên *'),
-                ),
-                TextField(
-                  controller: document,
-                  maxLength: 30,
-                  decoration: const InputDecoration(
-                    labelText: 'Số hộ chiếu/giấy tờ *',
-                  ),
-                ),
-                TextField(
-                  controller: nationality,
-                  maxLength: 60,
-                  decoration: const InputDecoration(labelText: 'Quốc tịch *'),
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Ngày sinh (không bắt buộc)'),
-                  subtitle: Text(dob == null ? 'Chưa chọn' : _shortDate(dob!)),
-                  trailing: const Icon(Icons.calendar_month),
-                  onTap: () async {
-                    final selected = await showDatePicker(
-                      context: context,
-                      initialDate: DateTime(1990),
-                      firstDate: DateTime(1900),
-                      lastDate: DateTime.now(),
-                    );
-                    if (selected != null) setDialogState(() => dob = selected);
-                  },
-                ),
-                TextField(
-                  controller: reason,
-                  maxLength: 300,
-                  maxLines: 2,
-                  decoration: const InputDecoration(
-                    labelText: 'Lý do xác thực thủ công *',
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Hủy'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Lưu xác thực'),
-            ),
-          ],
+  Future<void> _openIdentityVerification(
+    Map<String, dynamic> booking,
+  ) async {
+    final bookingId = int.tryParse('${booking['bookingId'] ?? ''}');
+    if (bookingId == null) {
+      _message('Không xác định được mã đặt phòng.', error: true);
+      return;
+    }
+    final completed = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => MobileSelfCheckinScreen(
+          bookingId: bookingId,
+          roomName: '${booking['roomName'] ?? 'Chưa xếp phòng'}',
+          totalGuests: int.tryParse('${booking['guestCount'] ?? ''}') ?? 1,
+          receptionMode: true,
         ),
       ),
     );
-    if (accepted != true) return;
-    final cleanDocument = document.text.trim();
-    if (name.text.trim().length < 2 ||
-        !RegExp(r'^[A-Za-z0-9.-]{4,30}$').hasMatch(cleanDocument) ||
-        nationality.text.trim().isEmpty ||
-        reason.text.trim().isEmpty) {
-      _message(
-        'Vui lòng nhập đầy đủ và đúng định dạng thông tin xác thực.',
-        error: true,
-      );
-      return;
-    }
-    try {
-      final result = await widget.api.submitManualVerification(
-        id,
-        guestIndex: verified,
-        fullName: name.text.trim(),
-        documentNumber: cleanDocument,
-        nationality: nationality.text.trim(),
-        dob: dob,
-        reason: reason.text.trim(),
-      );
-      if (!mounted) return;
-      final verifiedCount = result['verifiedGuestCount'] ?? verified + 1;
-      _message('Đã xác thực $verifiedCount/$total khách.');
+    if (completed == true && mounted) {
       _retry();
       widget.onChanged();
-    } catch (error) {
-      if (mounted) _message(_error(error), error: true);
+    }
+  }
+
+  Future<void> _openManualException(
+    Map<String, dynamic> booking,
+  ) async {
+    final completed = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ReceptionBookingVerificationScreen(
+          api: widget.api,
+          booking: booking,
+        ),
+      ),
+    );
+    if (completed == true && mounted) {
+      _retry();
+      widget.onChanged();
     }
   }
 
   Future<void> _assignRoom(Map<String, dynamic> booking) async {
-    final id = int.tryParse('${booking['bookingId']}');
-    if (id == null) return;
+    final bookingId = int.tryParse('${booking['bookingId'] ?? ''}');
+    if (bookingId == null) return;
+    setState(() => _assigningRoom = true);
     try {
-      final rooms = await widget.api.getAvailableRooms(id);
+      final rooms = await widget.api.getAvailableRooms(bookingId);
       if (!mounted) return;
       if (rooms.isEmpty) {
         _message(
@@ -702,14 +655,18 @@ class _BookingListState extends State<_BookingList> {
                 border: OutlineInputBorder(),
               ),
               items: rooms
-                  .map(
-                    (room) => DropdownMenuItem<int>(
+                  .map((room) {
+                    final direction =
+                        '${room['viewDirection'] ?? ''}'.trim();
+                    return DropdownMenuItem<int>(
                       value: int.tryParse('${room['id']}'),
                       child: Text(
-                        '${room['name']} · ${room['roomType']} · ${_money(room['price'])}',
+                        '${room['name']} · ${room['roomType']} · '
+                        '${_money(room['price'])}'
+                        '${direction.isEmpty ? '' : ' · $direction'}',
                       ),
-                    ),
-                  )
+                    );
+                  })
                   .toList(),
               onChanged: (value) => setDialogState(() => selected = value),
             ),
@@ -729,13 +686,15 @@ class _BookingListState extends State<_BookingList> {
         ),
       );
       if (accepted != true || selected == null) return;
-      await widget.api.assignRoom(id, selected!);
-      if (mounted) {
-        _message('Duyệt nhận phòng thành công.');
-        widget.onChanged();
-      }
+      await widget.api.assignRoom(bookingId, selected!);
+      if (!mounted) return;
+      _message('Đã gán phòng và duyệt nhận thành công.');
+      _retry();
+      widget.onChanged();
     } catch (error) {
       if (mounted) _message(_error(error), error: true);
+    } finally {
+      if (mounted) setState(() => _assigningRoom = false);
     }
   }
 

@@ -18,11 +18,13 @@ class MobileSelfCheckinScreen extends StatefulWidget {
     required this.bookingId,
     required this.roomName,
     this.totalGuests = 1,
+    this.receptionMode = false,
   });
 
   final int bookingId;
   final String roomName;
   final int totalGuests;
+  final bool receptionMode;
 
   @override
   State<MobileSelfCheckinScreen> createState() =>
@@ -98,7 +100,9 @@ class _MobileSelfCheckinScreenState extends State<MobileSelfCheckinScreen> {
           ? total - 1
           : _verifiedGuestCount.clamp(0, total - 1).toInt();
       _statusMessage = completed
-          ? 'Đã xác thực đủ $_verifiedGuestCount/$_totalGuests khách. Chờ lễ tân gán phòng.'
+          ? widget.receptionMode
+                ? 'Đã xác thực đủ $_verifiedGuestCount/$_totalGuests khách. Có thể quay lại để gán phòng.'
+                : 'Đã xác thực đủ $_verifiedGuestCount/$_totalGuests khách. Chờ lễ tân gán phòng.'
           : _verifiedGuestCount > 0
           ? 'Tiếp tục xác thực khách ${_currentGuestIndex + 1}/$_totalGuests.'
           : 'Bước 1: Chụp ảnh selfie khuôn mặt.';
@@ -440,7 +444,9 @@ class _MobileSelfCheckinScreenState extends State<MobileSelfCheckinScreen> {
         _documentFront = null;
         _identityResult = null;
         _statusMessage = completed
-            ? 'Đã xác thực đủ $_verifiedGuestCount/$_totalGuests khách. Chờ lễ tân gán phòng.'
+            ? widget.receptionMode
+                  ? 'Đã xác thực đủ $_verifiedGuestCount/$_totalGuests khách. Có thể quay lại để gán phòng.'
+                  : 'Đã xác thực đủ $_verifiedGuestCount/$_totalGuests khách. Chờ lễ tân gán phòng.'
             : 'Đã xác thực $_verifiedGuestCount/$_totalGuests khách. Tiếp tục khách ${_currentGuestIndex + 1}.';
       });
     } on DioException catch (error) {
@@ -542,8 +548,8 @@ class _MobileSelfCheckinScreenState extends State<MobileSelfCheckinScreen> {
         backgroundColor: AppColors.primary,
         foregroundColor: AppColors.accentGold,
         iconTheme: const IconThemeData(color: AppColors.accentGold),
-        title: const Text(
-          'Nhận phòng thông minh',
+        title: Text(
+          widget.receptionMode ? 'Tự Nhận Phòng (AI)' : 'Nhận phòng thông minh',
           style: TextStyle(
             color: AppColors.accentGold,
             fontWeight: FontWeight.w600,
@@ -590,8 +596,10 @@ class _MobileSelfCheckinScreenState extends State<MobileSelfCheckinScreen> {
             if (_allGuestsVerified) ...[
               const Icon(Icons.verified_user, size: 88, color: Colors.green),
               const SizedBox(height: 16),
-              const Text(
-                'Tất cả khách đã hoàn tất xác thực. Lễ tân sẽ gán phòng trên hệ thống web.',
+              Text(
+                widget.receptionMode
+                    ? 'Tất cả khách đã hoàn tất xác thực. Quay lại màn hình lễ tân để gán phòng và duyệt nhận.'
+                    : 'Tất cả khách đã hoàn tất xác thực. Lễ tân sẽ gán phòng trên hệ thống.',
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 24),

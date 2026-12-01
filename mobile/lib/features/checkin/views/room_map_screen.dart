@@ -199,6 +199,14 @@ class _RoomMapScreenState extends State<RoomMapScreen> {
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(color: Colors.white70, fontSize: 10),
             ),
+            if (room.viewDirection.isNotEmpty)
+              Text(
+                'Hướng: ${room.viewDirection}',
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white70, fontSize: 9),
+              ),
             Text(
               'Tối đa ${room.maxOccupancy} khách',
               style: const TextStyle(color: Colors.white70, fontSize: 10),
@@ -222,6 +230,8 @@ class _RoomMapScreenState extends State<RoomMapScreen> {
             Text(
               'Loại phòng: ${room.roomType.isEmpty ? 'Chưa phân loại' : room.roomType}',
             ),
+            if (room.viewDirection.isNotEmpty)
+              Text('Hướng: ${room.viewDirection}'),
             Text('Sức chứa: ${room.maxOccupancy} khách'),
             if (room.statusNote.isNotEmpty) Text('Ghi chú: ${room.statusNote}'),
             const SizedBox(height: 12),

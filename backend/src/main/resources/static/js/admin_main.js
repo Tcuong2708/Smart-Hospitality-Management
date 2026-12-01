@@ -766,11 +766,6 @@ const CheckIn = {
                     <td class="text-center">
                         <form onsubmit="CheckIn.moCccd(event, ${id})" class="adm-checkin-actions">
                             ${roomUI}
-                            <label class="adm-switch">
-                                <input type="checkbox" name="isPaidUpfront" value="true"
-                                    id="checkPaid-${id}" ${isGuest ? 'checked' : ''}>
-                                <span>Thu trước 1 đêm (TM)</span>
-                            </label>
                             <button type="submit" class="adm-btn adm-btn-gold w-100" ${!verified ? 'disabled' : ''}>
                                 <i class="bi bi-check2-circle"></i> Duyệt nhận phòng
                             </button>
@@ -896,14 +891,12 @@ const CheckIn = {
         event.preventDefault();
         const form = event.target;
         const maPhong = form.querySelector('input[name="maPhong"]').value;
-        const paid = form.querySelector('input[name="isPaidUpfront"]').checked;
 
         if (!maPhong) return toast('Vui lòng chọn phòng trước khi check-in!', 'warning');
 
         this.currentId = id;
         document.getElementById('checkin-id').value = id;
         document.getElementById('checkin-room').value = maPhong;
-        document.getElementById('checkin-paid').value = paid;
 
         ['raw-data-result', 'front-cccd', 'back-cccd', 'manual-name', 'manual-id', 'manual-nationality', 'manual-dob']
             .forEach(el => { const e = document.getElementById(el); if (e) e.value = ''; });
@@ -1043,11 +1036,10 @@ const CheckIn = {
 
         const id = document.getElementById('checkin-id').value;
         const maPhong = document.getElementById('checkin-room').value;
-        const paid = document.getElementById('checkin-paid').value === 'true';
 
         busy(btn, true);
         try {
-            const qs = new URLSearchParams({ maPhong, isPaidUpfront: String(paid) }).toString();
+            const qs = new URLSearchParams({ maPhong }).toString();
             const r = await fetch(`/receptionist/checkin/execute/${id}?${qs}`);
             if (!r.ok) throw new Error('Thao tác thất bại');
 

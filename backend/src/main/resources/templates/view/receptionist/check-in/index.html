@@ -147,12 +147,6 @@
                                         </button>
                                     </div>
 
-                                    <label class="adm-switch">
-                                        <input type="checkbox" name="isPaidUpfront" value="true"
-                                            th:id="'checkPaid-' + ${item.id}" th:checked="${item.idTaiKhoan == null}">
-                                        <span>Thu trước 1 đêm (TM)</span>
-                                    </label>
-
                                     <button type="submit" class="adm-btn adm-btn-gold adm-ci-submit"
                                         th:disabled="${!item.isVerified}"
                                         th:attr="data-booking-submit=${item.bookingId}"

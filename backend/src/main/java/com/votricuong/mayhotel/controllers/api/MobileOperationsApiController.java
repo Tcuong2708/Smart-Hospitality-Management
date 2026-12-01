@@ -627,6 +627,8 @@ public class MobileOperationsApiController {
             bookingOrderRepository.save(order);
             invoice.setInvoiceStatus("Completed");
             invoiceRepository.save(invoice);
+            LoyaltyService.PaymentLoyaltyResult loyaltyResult = loyaltyService.finalizePaidInvoice(invoice);
+            if (!loyaltyResult.success()) throw new IllegalStateException(loyaltyResult.message());
             return ok("Trả phòng thành công; phòng đã chuyển sang chờ dọn", bookingDto(order));
         });
     }
@@ -830,6 +832,7 @@ public class MobileOperationsApiController {
         data.put("roomType", roomType == null ? "Chưa phân loại" : roomType.getName());
         data.put("expectedIn", order.getExpectedIn());
         data.put("expectedOut", order.getExpectedOut());
+        data.put("bookingSource", order.getBookingSource());
         data.put("status", order.getStatus());
         data.put("guestCount", effectiveGuestCount(order));
         data.put("verifiedGuestCount", effectiveVerifiedGuests(order));
