@@ -395,34 +395,46 @@ class _LoginScreenState extends State<LoginScreen> {
                     controller: _passwordController,
                   ),
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Checkbox(
-                            value: _rememberLogin,
-                            activeColor: isDarkMode
-                                ? Colors.amber
-                                : colorScheme.primary,
-                            onChanged: _isLoading
-                                ? null
-                                : (value) {
-                                    setState(
-                                      () => _rememberLogin = value ?? false,
-                                    );
-                                  },
-                          ),
-                          Text(
-                            "Ghi nhớ đăng nhập",
-                            style: TextStyle(
-                              color: colorScheme.onSurface.withValues(
-                                alpha: 0.75,
+                      Expanded(
+                        child: InkWell(
+                          onTap: _isLoading
+                              ? null
+                              : () => setState(
+                                  () => _rememberLogin = !_rememberLogin,
+                                ),
+                          child: Row(
+                            children: [
+                              Checkbox(
+                                value: _rememberLogin,
+                                visualDensity: VisualDensity.compact,
+                                materialTapTargetSize:
+                                    MaterialTapTargetSize.shrinkWrap,
+                                activeColor: isDarkMode
+                                    ? Colors.amber
+                                    : colorScheme.primary,
+                                onChanged: _isLoading
+                                    ? null
+                                    : (value) => setState(
+                                        () => _rememberLogin = value ?? false,
+                                      ),
                               ),
-                              fontSize: Responsive.sp(context, 12),
-                            ),
+                              Expanded(
+                                child: Text(
+                                  "Ghi nhớ đăng nhập",
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: colorScheme.onSurface.withValues(
+                                      alpha: 0.75,
+                                    ),
+                                    fontSize: Responsive.sp(context, 12),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
                       TextButton(
                         onPressed: () {

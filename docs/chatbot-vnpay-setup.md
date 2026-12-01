@@ -40,3 +40,22 @@ VNPAY_RETURN_URL=https://cuong-smarthotel.me/booking/vnpay-return
 Sau khi đổi biến môi trường phải khởi động lại cả backend và AI server. Một phản hồi
 đúng từ chatbot phải chứa URL của cổng VNPay (sandbox hoặc production), không phải
 `/booking/payment-vnpay?session=...`.
+
+Lệnh chạy `java -jar` phải được thực hiện trong môi trường đã nạp các biến trên.
+Nếu `CHATBOT_INTERNAL_TOKEN` bị thiếu hoặc không khớp giữa backend và AI server,
+API chatbot trả `503`/`403`; nếu VNPay chưa bật hoặc thiếu cấu hình, chatbot không
+được tạo đơn và phải trả thông báo dịch vụ chưa sẵn sàng.
+
+## Kiểm tra sau khi khởi động lại backend
+
+Trên VPS, trước hết xác nhận tiến trình đã mở cổng rồi kiểm tra log khi có lỗi:
+
+```bash
+curl -sS -o /dev/null -w 'HTTP %{http_code}\n' http://127.0.0.1:8080/
+grep -Ei 'Mongo|exception|error|failed' ~/backend.log | tail -n 50
+```
+
+`--spring.data.mongodb.auto-index-creation=false` cũng tắt initializer chỉ mục
+riêng của ứng dụng, nhưng không bỏ qua các truy vấn MongoDB khi xử lý request. Nếu
+log vẫn báo lỗi truy vấn sau khi backend đã sẵn sàng, cần kiểm tra kết nối/quyền
+MongoDB từ VPS; không nên che lỗi bằng phản hồi thành công giả.

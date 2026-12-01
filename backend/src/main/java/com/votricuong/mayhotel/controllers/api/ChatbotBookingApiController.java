@@ -19,7 +19,10 @@ import com.votricuong.mayhotel.services.VNPayService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -39,6 +42,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/v1/internal/chatbot")
 public class ChatbotBookingApiController {
+    private static final Logger log = LoggerFactory.getLogger(ChatbotBookingApiController.class);
 
     private final CustomerRepository customerRepository;
     private final RoomRepository roomRepository;
@@ -116,9 +120,13 @@ public class ChatbotBookingApiController {
                 availableTypes.add(row);
             }
             return ResponseEntity.ok(Map.of("roomTypes", availableTypes));
-        } catch (Exception ex) {
+        } catch (IllegalArgumentException ex) {
             return ResponseEntity.badRequest().body(Map.of(
                     "message", ex.getMessage() == null ? "Không thể kiểm tra phòng trống" : ex.getMessage()));
+        } catch (Exception ex) {
+            log.error("Lỗi kiểm tra phòng trống qua chatbot", ex);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("message", "Hệ thống chưa thể kiểm tra phòng trống. Vui lòng thử lại sau."));
         }
     }
 
@@ -176,11 +184,10 @@ public class ChatbotBookingApiController {
                 created.setId(sequenceGeneratorService.generateSequence("customers_sequence"));
                 created.setFullName(name);
                 created.setPhone(phone);
-                return customerRepository.save(created);
+                return created;
             });
             if (customer.getFullName() == null || customer.getFullName().isBlank()) {
                 customer.setFullName(name);
-                customerRepository.save(customer);
             }
 
             BookingOrder order = new BookingOrder();
@@ -199,14 +206,11 @@ public class ChatbotBookingApiController {
             order.setVerifiedGuestCount(0);
             order.setPaymentExpiresAt(OnlineBookingPolicy.paymentExpiryFromNow());
             order.setNotes(note.isBlank() ? "[CHATBOT]" : "[CHATBOT] " + note);
-            bookingOrderRepository.save(order);
-
             BookingDetail detail = new BookingDetail();
             detail.setId(sequenceGeneratorService.generateSequence("booking_details_sequence"));
             detail.setBookingId(order.getId());
             detail.setRoomId(room.getId());
             detail.setUnitPrice(room.getPrice());
-            bookingDetailRepository.save(detail);
 
             long nights = Math.max(1, ChronoUnit.DAYS.between(checkIn, checkOut));
             Invoice invoice = new Invoice();
@@ -232,9 +236,19 @@ public class ChatbotBookingApiController {
             invoice.setRemainingAmount(Math.max(0L, price.totalAmount() - depositAmount));
             invoice.setDepositStatus(OnlineBookingPolicy.DEPOSIT_PENDING);
             invoice.setSurcharge(0.0);
-            invoiceRepository.save(invoice);
+            String paymentUrl;
+            try {
+                paymentUrl = vnPayService.createPaymentUrl(invoice, request);
+            } catch (RuntimeException ex) {
+                log.error("Không tạo được liên kết VNPay cho đặt phòng chatbot", ex);
+                return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(
+                        "message", "Cổng thanh toán đang gián đoạn; chưa ghi nhận đặt phòng. Vui lòng thử lại sau."));
+            }
 
-            String paymentUrl = vnPayService.createPaymentUrl(invoice, request);
+            customerRepository.save(customer);
+            bookingOrderRepository.save(order);
+            bookingDetailRepository.save(detail);
+            invoiceRepository.save(invoice);
             Map<String, Object> response = new LinkedHashMap<>();
             response.put("invoiceId", invoice.getId());
             response.put("depositAmount", depositAmount);
@@ -244,8 +258,15 @@ public class ChatbotBookingApiController {
             response.put("paymentExpiresAt", order.getPaymentExpiresAt());
             response.put("status", order.getStatus());
             return ResponseEntity.ok(response);
-        } catch (Exception ex) {
+        } catch (IllegalArgumentException ex) {
             return ResponseEntity.badRequest().body(Map.of("message", ex.getMessage() == null ? "Không thể tạo đặt phòng" : ex.getMessage()));
+        } catch (IllegalStateException ex) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                    "message", ex.getMessage() == null ? "Không thể xác nhận tình trạng phòng" : ex.getMessage()));
+        } catch (Exception ex) {
+            log.error("Lỗi tạo đặt phòng qua chatbot", ex);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of(
+                    "message", "Hệ thống chưa thể hoàn tất đặt phòng. Vui lòng thử lại sau."));
         }
     }
 

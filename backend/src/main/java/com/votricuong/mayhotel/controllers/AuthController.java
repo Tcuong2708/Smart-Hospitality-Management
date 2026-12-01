@@ -3,6 +3,9 @@ package com.votricuong.mayhotel.controllers;
 import com.votricuong.mayhotel.documents.User;
 import com.votricuong.mayhotel.services.AuthService;
 import jakarta.servlet.http.HttpSession;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.Cookie;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.*;
@@ -18,9 +21,12 @@ import java.util.Map;
 public class AuthController extends BaseController {
 
     private final AuthService authService;
+    private final com.votricuong.mayhotel.services.WebRememberMeService rememberMeService;
 
-    public AuthController(AuthService authService) {
+    public AuthController(AuthService authService,
+                          com.votricuong.mayhotel.services.WebRememberMeService rememberMeService) {
         this.authService = authService;
+        this.rememberMeService = rememberMeService;
     }
 
     /**
@@ -54,7 +60,10 @@ public class AuthController extends BaseController {
     @PostMapping("/login")
     public String handleLogin(@RequestParam("username") String username,
                               @RequestParam("password") String password,
+                              @RequestParam(value = "rememberMe", defaultValue = "false") boolean rememberMe,
                               HttpSession session,
+                              HttpServletRequest request,
+                              HttpServletResponse response,
                               RedirectAttributes redirectAttributes) {
         try {
             User user = authService.processLogin(username, password);
@@ -64,6 +73,14 @@ public class AuthController extends BaseController {
             }
             
             session.setAttribute("user", user); // Lưu phiên làm việc
+            Cookie rememberedCookie = findRememberCookie(request);
+            if (rememberMe) {
+                String token = rememberMeService.issue(user.getId());
+                rememberMeService.writeCookie(response, token, request.isSecure());
+            } else {
+                if (rememberedCookie != null) rememberMeService.revoke(rememberedCookie.getValue());
+                rememberMeService.clearCookie(response, request.isSecure());
+            }
 
             if (user.getRoleId() != null) {
                 if (user.getRoleId() == 8L) {
@@ -248,7 +265,8 @@ public class AuthController extends BaseController {
      * Hàm xử lý đăng xuất.
      */
     @GetMapping("/logout")
-    public String handleLogout(HttpSession session) {
+    public String handleLogout(HttpSession session, HttpServletRequest request, HttpServletResponse response) {
+        revokeRememberCookie(request, response);
         session.invalidate();
         return "redirect:/";
     }
@@ -258,8 +276,26 @@ public class AuthController extends BaseController {
      * Giữ GET để tương thích các menu cũ, đồng thời hỗ trợ POST cho layout mới.
      */
     @PostMapping("/logout")
-    public String handleLogoutPost(HttpSession session) {
+    public String handleLogoutPost(HttpSession session, HttpServletRequest request, HttpServletResponse response) {
+        revokeRememberCookie(request, response);
         session.invalidate();
         return "redirect:/";
+    }
+
+    private Cookie findRememberCookie(HttpServletRequest request) {
+        Cookie[] cookies = request.getCookies();
+        if (cookies == null) return null;
+        for (Cookie cookie : cookies) {
+            if (com.votricuong.mayhotel.services.WebRememberMeService.COOKIE_NAME.equals(cookie.getName())) {
+                return cookie;
+            }
+        }
+        return null;
+    }
+
+    private void revokeRememberCookie(HttpServletRequest request, HttpServletResponse response) {
+        Cookie cookie = findRememberCookie(request);
+        if (cookie != null) rememberMeService.revoke(cookie.getValue());
+        rememberMeService.clearCookie(response, request.isSecure());
     }
 }

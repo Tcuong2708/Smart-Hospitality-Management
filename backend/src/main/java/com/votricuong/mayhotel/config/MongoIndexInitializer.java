@@ -23,7 +23,7 @@ import java.time.Duration;
 public class MongoIndexInitializer implements ApplicationRunner {
     private final MongoTemplate mongoTemplate;
 
-    @Value("${mayhotel.mongodb.ensure-indexes:true}")
+    @Value("${mayhotel.mongodb.ensure-indexes:${spring.data.mongodb.auto-index-creation:true}}")
     private boolean enabled;
 
     public MongoIndexInitializer(MongoTemplate mongoTemplate) {

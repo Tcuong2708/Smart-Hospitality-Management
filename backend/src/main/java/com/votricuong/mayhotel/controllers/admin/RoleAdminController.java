@@ -71,7 +71,7 @@ public class RoleAdminController extends BaseController {
             RoleMeta meta = ROLE_META.getOrDefault(role.getId(),
                     new RoleMeta("VAI TRÒ " + role.getId(), role.getRoleName(), "adm-badge-neutral", "Chưa xác định"));
             roleList.add(RoleDTO.builder().id(role.getId()).code(meta.code()).name(meta.displayName())
-                    .description(role.getDescription()).permissions(meta.permissions())
+                    .description(meta.permissions()).permissions(meta.permissions())
                     .userCount(countMap.getOrDefault(role.getId(), 0L)).badgeClass(meta.badgeClass()).build());
         }
         roleList.sort(Comparator.comparing(RoleDTO::getId));

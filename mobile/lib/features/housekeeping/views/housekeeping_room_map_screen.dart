@@ -10,7 +10,8 @@ class HousekeepingRoomMapScreen extends StatefulWidget {
   const HousekeepingRoomMapScreen({super.key});
 
   @override
-  State<HousekeepingRoomMapScreen> createState() => _HousekeepingRoomMapScreenState();
+  State<HousekeepingRoomMapScreen> createState() =>
+      _HousekeepingRoomMapScreenState();
 }
 
 class _HousekeepingRoomMapScreenState extends State<HousekeepingRoomMapScreen> {
@@ -44,7 +45,12 @@ class _HousekeepingRoomMapScreenState extends State<HousekeepingRoomMapScreen> {
   Future<void> _loadRooms({bool showLoading = true}) async {
     if (_syncing) return;
     _syncing = true;
-    if (mounted && showLoading) setState(() { _loading = true; _error = null; });
+    if (mounted && showLoading) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final snapshot = await _api.getRooms();
       if (mounted) {
@@ -78,18 +84,27 @@ class _HousekeepingRoomMapScreenState extends State<HousekeepingRoomMapScreen> {
     return _rooms.where((room) => room.status == _filter).toList();
   }
 
-  int get _activeOrderCount => _rooms.where((room) => room.hasCleaningOrder).length;
+  int get _activeOrderCount =>
+      _rooms.where((room) => room.hasCleaningOrder).length;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF5F7FA),
       appBar: AppBar(
-        title: const Text('Sơ đồ buồng phòng', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: const Text(
+          'Sơ đồ buồng phòng',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
         centerTitle: true,
         backgroundColor: AppColors.primary,
         foregroundColor: Colors.white,
-        actions: [IconButton(onPressed: _loadRooms, icon: const Icon(Icons.refresh_rounded))],
+        actions: [
+          IconButton(
+            onPressed: _loadRooms,
+            icon: const Icon(Icons.refresh_rounded),
+          ),
+        ],
       ),
       body: Column(
         children: [
@@ -110,12 +125,19 @@ class _HousekeepingRoomMapScreenState extends State<HousekeepingRoomMapScreen> {
       padding: const EdgeInsets.fromLTRB(16, 2, 16, 12),
       child: Row(
         children: [
-          const Icon(Icons.calendar_today_outlined, size: 18, color: Colors.white),
+          const Icon(
+            Icons.calendar_today_outlined,
+            size: 18,
+            color: Colors.white,
+          ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               '${_weekday(_hotelDate.weekday)}, ${_twoDigits(_hotelDate.day)}/${_twoDigits(_hotelDate.month)}/${_hotelDate.year}',
-              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
           Text(
@@ -136,8 +158,25 @@ class _HousekeepingRoomMapScreenState extends State<HousekeepingRoomMapScreen> {
       child: Row(
         children: [
           _summaryItem('Lệnh đang mở', _activeOrderCount, AppColors.primary),
-          _summaryItem('Chờ dọn', _rooms.where((room) => room.hasCleaningOrder && room.status == 'CLEANING').length, Colors.orange),
-          _summaryItem('Bảo trì', _rooms.where((room) => room.hasCleaningOrder && room.status == 'MAINTENANCE').length, Colors.blueGrey),
+          _summaryItem(
+            'Chờ dọn',
+            _rooms
+                .where(
+                  (room) => room.hasCleaningOrder && room.status == 'CLEANING',
+                )
+                .length,
+            Colors.orange,
+          ),
+          _summaryItem(
+            'Bảo trì',
+            _rooms
+                .where(
+                  (room) =>
+                      room.hasCleaningOrder && room.status == 'MAINTENANCE',
+                )
+                .length,
+            Colors.blueGrey,
+          ),
         ],
       ),
     );
@@ -147,8 +186,19 @@ class _HousekeepingRoomMapScreenState extends State<HousekeepingRoomMapScreen> {
     return Expanded(
       child: Column(
         children: [
-          Text('$value', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: color)),
-          Text(label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 11, color: Colors.black54)),
+          Text(
+            '$value',
+            style: TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.bold,
+              color: color,
+            ),
+          ),
+          Text(
+            label,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 11, color: Colors.black54),
+          ),
         ],
       ),
     );
@@ -175,7 +225,9 @@ class _HousekeepingRoomMapScreenState extends State<HousekeepingRoomMapScreen> {
               selected: selected,
               onSelected: (_) => setState(() => _filter = entry.key),
               selectedColor: AppColors.primary,
-              labelStyle: TextStyle(color: selected ? Colors.white : Colors.black87),
+              labelStyle: TextStyle(
+                color: selected ? Colors.white : Colors.black87,
+              ),
             ),
           );
         }).toList(),
@@ -196,7 +248,11 @@ class _HousekeepingRoomMapScreenState extends State<HousekeepingRoomMapScreen> {
               const SizedBox(height: 12),
               Text(_error!, textAlign: TextAlign.center),
               const SizedBox(height: 12),
-              FilledButton.icon(onPressed: _loadRooms, icon: const Icon(Icons.refresh), label: const Text('Thử lại')),
+              FilledButton.icon(
+                onPressed: _loadRooms,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Thử lại'),
+              ),
             ],
           ),
         ),
@@ -216,7 +272,11 @@ class _HousekeepingRoomMapScreenState extends State<HousekeepingRoomMapScreen> {
       onRefresh: _loadRooms,
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final columns = constraints.maxWidth >= 900 ? 5 : constraints.maxWidth >= 600 ? 4 : 2;
+          final columns = constraints.maxWidth >= 900
+              ? 5
+              : constraints.maxWidth >= 600
+              ? 4
+              : 2;
           return GridView.builder(
             padding: const EdgeInsets.all(12),
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -235,7 +295,8 @@ class _HousekeepingRoomMapScreenState extends State<HousekeepingRoomMapScreen> {
 
   Widget _roomCard(HousekeepingRoom room) {
     final color = _statusColor(room.status);
-    final actionable = room.hasCleaningOrder &&
+    final actionable =
+        room.hasCleaningOrder &&
         (room.status == 'CLEANING' || room.status == 'MAINTENANCE');
     final updating = _updatingRoomIds.contains(room.id);
     return Material(
@@ -258,15 +319,34 @@ class _HousekeepingRoomMapScreenState extends State<HousekeepingRoomMapScreen> {
                 children: [
                   Icon(_statusIcon(room.status), color: color),
                   const Spacer(),
-                  if (updating) const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                  if (updating)
+                    const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
                 ],
               ),
               const Spacer(),
-              Text(room.name, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+              Text(
+                room.name,
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
               const SizedBox(height: 4),
-              Text(room.roomType, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.black54)),
+              Text(
+                room.roomType,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.black54),
+              ),
               const SizedBox(height: 8),
-              Text(room.statusLabel, style: TextStyle(color: color, fontWeight: FontWeight.w700)),
+              Text(
+                room.statusLabel,
+                style: TextStyle(color: color, fontWeight: FontWeight.w700),
+              ),
               const SizedBox(height: 4),
               Text(
                 room.hasCleaningOrder
@@ -276,13 +356,22 @@ class _HousekeepingRoomMapScreenState extends State<HousekeepingRoomMapScreen> {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 11,
-                  color: room.hasCleaningOrder ? Colors.deepOrange : Colors.black45,
-                  fontWeight: room.hasCleaningOrder ? FontWeight.w700 : FontWeight.normal,
+                  color: room.hasCleaningOrder
+                      ? Colors.deepOrange
+                      : Colors.black45,
+                  fontWeight: room.hasCleaningOrder
+                      ? FontWeight.w700
+                      : FontWeight.normal,
                 ),
               ),
               if (room.statusNote?.isNotEmpty == true) ...[
                 const SizedBox(height: 4),
-                Text(room.statusNote!, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                Text(
+                  room.statusNote!,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11, color: Colors.black54),
+                ),
               ],
             ],
           ),
@@ -297,100 +386,126 @@ class _HousekeepingRoomMapScreenState extends State<HousekeepingRoomMapScreen> {
         context: context,
         builder: (context) => AlertDialog(
           title: Text('Hoàn tất bảo trì ${room.name}?'),
-          content: const Text('Phòng sẽ được chuyển về trạng thái trống và sẵn sàng nhận khách.'),
+          content: const Text(
+            'Phòng sẽ được chuyển về trạng thái trống và sẵn sàng nhận khách.',
+          ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Hủy')),
-            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Hoàn tất')),
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Hủy'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Hoàn tất'),
+            ),
           ],
         ),
       );
-      if (confirmed == true) await _updateRoom(room, 'VACANT', 'Đã hoàn tất bảo trì');
+      if (confirmed == true) {
+        await _updateRoom(room, 'VACANT', 'Đã hoàn tất bảo trì');
+      }
       return;
     }
 
-    final action = await showModalBottomSheet<String>(
+    final noteController = TextEditingController();
+    final action = await showModalBottomSheet<Map<String, String>>(
       context: context,
       showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(room.name, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 6),
-              const Text('Chọn kết quả sau khi kiểm tra phòng.'),
-              const SizedBox(height: 18),
-              FilledButton.icon(
-                onPressed: () => Navigator.pop(context, 'VACANT'),
-                icon: const Icon(Icons.check_circle_outline),
-                label: const Text('Đã kiểm tra/dọn xong'),
-              ),
-              const SizedBox(height: 10),
-              OutlinedButton.icon(
-                onPressed: () => Navigator.pop(context, 'MAINTENANCE'),
-                icon: const Icon(Icons.build_outlined),
-                label: const Text('Báo phòng cần bảo trì'),
-              ),
-            ],
+      isScrollControlled: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) => SafeArea(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              4,
+              20,
+              20 + MediaQuery.viewInsetsOf(context).bottom,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  room.name,
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                const Text('Chọn kết quả sau khi kiểm tra phòng.'),
+                const SizedBox(height: 18),
+                TextField(
+                  controller: noteController,
+                  maxLength: 500,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    labelText: 'Ghi chú / nội dung bảo trì',
+                    hintText: 'Mô tả sự cố nếu cần bảo trì',
+                    border: OutlineInputBorder(),
+                  ),
+                  onChanged: (_) => setSheetState(() {}),
+                ),
+                const SizedBox(height: 10),
+                FilledButton.icon(
+                  onPressed: () => Navigator.pop(sheetContext, {
+                    'status': 'VACANT',
+                    'note': noteController.text.trim().isEmpty
+                        ? 'Đã kiểm tra và dọn phòng xong'
+                        : noteController.text.trim(),
+                  }),
+                  icon: const Icon(Icons.check_circle_outline),
+                  label: const Text('Đã kiểm tra/dọn xong'),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: noteController.text.trim().isEmpty
+                      ? null
+                      : () => Navigator.pop(sheetContext, {
+                          'status': 'MAINTENANCE',
+                          'note': noteController.text.trim(),
+                        }),
+                  icon: const Icon(Icons.build_outlined),
+                  label: const Text('Báo phòng cần bảo trì'),
+                ),
+              ],
+            ),
           ),
         ),
       ),
     );
-    if (action == 'VACANT') {
-      await _updateRoom(room, 'VACANT', 'Đã kiểm tra và dọn phòng xong');
-    } else if (action == 'MAINTENANCE' && mounted) {
-      final note = await _askMaintenanceNote(room);
-      if (note != null) await _updateRoom(room, 'MAINTENANCE', note);
-    }
+    noteController.dispose();
+    if (action == null || !mounted) return;
+    await _updateRoom(room, action['status']!, action['note']!);
   }
 
-  Future<String?> _askMaintenanceNote(HousekeepingRoom room) async {
-    final controller = TextEditingController();
-    final result = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Báo bảo trì ${room.name}'),
-        content: TextField(
-          controller: controller,
-          maxLength: 500,
-          maxLines: 4,
-          autofocus: true,
-          decoration: const InputDecoration(
-            labelText: 'Nội dung cần bảo trì *',
-            hintText: 'Ví dụ: Điều hòa không hoạt động',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Hủy')),
-          FilledButton(
-            onPressed: () {
-              final note = controller.text.trim();
-              if (note.isNotEmpty) Navigator.pop(context, note);
-            },
-            child: const Text('Xác nhận'),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
-    return result;
-  }
-
-  Future<void> _updateRoom(HousekeepingRoom room, String status, String note) async {
+  Future<void> _updateRoom(
+    HousekeepingRoom room,
+    String status,
+    String note,
+  ) async {
+    if (!mounted) return;
     setState(() => _updatingRoomIds.add(room.id));
     try {
-      final updated = await _api.updateStatus(room: room, status: status, statusNote: note);
+      final updated = await _api.updateStatus(
+        room: room,
+        status: status,
+        statusNote: note,
+      );
       if (!mounted) return;
       setState(() {
-        _rooms = _rooms.map((item) => item.id == updated.id ? updated : item).toList();
+        _rooms = _rooms
+            .map((item) => item.id == updated.id ? updated : item)
+            .toList();
       });
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${updated.name}: ${updated.statusLabel}')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${updated.name}: ${updated.statusLabel}')),
+      );
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(HousekeepingApiService.errorMessage(error))));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(HousekeepingApiService.errorMessage(error))),
+      );
       await _loadRooms();
     } finally {
       if (mounted) setState(() => _updatingRoomIds.remove(room.id));

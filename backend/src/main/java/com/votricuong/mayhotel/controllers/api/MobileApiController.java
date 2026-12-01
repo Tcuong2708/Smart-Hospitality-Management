@@ -656,14 +656,18 @@ public class MobileApiController {
             if (claims.userId() != userId) {
                 throw new SecurityException("Không được xem lịch sử đặt phòng của tài khoản khác");
             }
-            List<Customer> customers = customerRepository.findByUserId(userId);
-            if (customers.isEmpty()) {
-                return ResponseEntity.ok(ApiResponse.success("Trống", new ArrayList<>()));
-            }
-            Long customerId = customers.get(0).getId();
-            
-            List<BookingOrder> orders = bookingOrderRepository
-                    .findByCustomerIdOrderByBookingDateDesc(customerId);
+            Set<Long> linkedCustomerIds = linkedCustomerIdsForUser(userId);
+            Set<Long> chatbotCustomerIds = chatbotCustomerIdsForUserPhone(userId);
+            Set<Long> customerIds = new HashSet<>(linkedCustomerIds);
+            customerIds.addAll(chatbotCustomerIds);
+            List<BookingOrder> orders = customerIds.isEmpty()
+                    ? new ArrayList<>()
+                    : bookingOrderRepository.findByCustomerIdInOrderByBookingDateDesc(
+                            new ArrayList<>(customerIds)).stream()
+                    .filter(order -> linkedCustomerIds.contains(order.getCustomerId())
+                            || ("CHATBOT".equalsIgnoreCase(order.getBookingSource())
+                            && chatbotCustomerIds.contains(order.getCustomerId())))
+                    .toList();
             List<Long> bookingIds = orders.stream().map(BookingOrder::getId).toList();
             Map<Long, Invoice> invoicesByBooking = bookingIds.isEmpty()
                     ? Map.of()
@@ -1585,12 +1589,31 @@ public class MobileApiController {
     private void assertOwnedBooking(
             com.votricuong.mayhotel.services.MobileTokenService.Claims claims,
             BookingOrder order) {
-        boolean owned = customerRepository.findByUserId(claims.userId()).stream()
-                .map(Customer::getId)
-                .anyMatch(id -> Objects.equals(id, order.getCustomerId()));
+        boolean linkedToAccount = linkedCustomerIdsForUser(claims.userId())
+                .contains(order.getCustomerId());
+        boolean chatbotByAccountPhone = "CHATBOT".equalsIgnoreCase(order.getBookingSource())
+                && chatbotCustomerIdsForUserPhone(claims.userId()).contains(order.getCustomerId());
+        boolean owned = linkedToAccount || chatbotByAccountPhone;
         if (!owned) {
             throw new SecurityException("Không được truy cập đơn đặt phòng của khách hàng khác");
         }
+    }
+
+    private Set<Long> linkedCustomerIdsForUser(Long userId) {
+        return customerRepository.findByUserId(userId).stream()
+                .map(Customer::getId)
+                .collect(Collectors.toSet());
+    }
+
+    private Set<Long> chatbotCustomerIdsForUserPhone(Long userId) {
+        return userRepository.findById(userId)
+                .map(User::getPhone)
+                .filter(phone -> phone != null && !phone.isBlank())
+                .map(customerRepository::findByPhone)
+                .orElseGet(Collections::emptyList)
+                .stream()
+                .map(Customer::getId)
+                .collect(Collectors.toSet());
     }
 
     private <T> ResponseEntity<ApiResponse<T>> securityError(SecurityException exception) {
