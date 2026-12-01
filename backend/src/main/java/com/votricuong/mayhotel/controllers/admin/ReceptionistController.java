@@ -324,7 +324,6 @@ public class ReceptionistController extends BaseController {
     @GetMapping("/checkin/execute/{id}")
     public String executeCheckIn(@PathVariable("id") Long id,
                                  @RequestParam(value = "maPhong", required = true) Long maPhong,
-                                 @RequestParam(value = "isPaidUpfront", required = false) Boolean isPaidUpfront,
                                  RedirectAttributes redirectAttributes) {
         try {
             Invoice invoice = invoiceRepository.findById(id)
@@ -388,16 +387,7 @@ public class ReceptionistController extends BaseController {
             // Cập nhật hóa đơn -> In Use
             invoice.setRoomId(maPhong);
             invoice.setInvoiceStatus("In Use");
-            if (Boolean.TRUE.equals(isPaidUpfront)) {
-                invoice.setIsPaid(true);
-            }
             invoiceRepository.save(invoice);
-            if (Boolean.TRUE.equals(isPaidUpfront)) {
-                LoyaltyService.PaymentLoyaltyResult loyaltyResult = loyaltyService.finalizePaidInvoice(invoice);
-                if (!loyaltyResult.success()) {
-                    throw new IllegalStateException(loyaltyResult.message());
-                }
-            }
 
             verifiedBooking.setStatus("Đã nhận phòng");
             verifiedBooking.setAutoCancelTime(null);

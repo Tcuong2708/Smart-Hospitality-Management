@@ -2,6 +2,9 @@ package com.votricuong.mayhotel.services;
 
 import com.votricuong.mayhotel.documents.Notification;
 import com.votricuong.mayhotel.repositories.NotificationRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import java.util.Date;
@@ -9,6 +12,8 @@ import java.util.List;
 
 @Service
 public class NotificationService {
+    private static final Logger log = LoggerFactory.getLogger(NotificationService.class);
+
     private final NotificationRepository repository;
     private final SequenceGeneratorService sequenceGenerator;
 
@@ -56,6 +61,15 @@ public class NotificationService {
 
     public Notification createForUser(Long userId, String type, String title, String message, String link) {
         return create(null, userId, type, title, message, "bi-shield-exclamation", link);
+    }
+
+    @Async("notificationTaskExecutor")
+    public void createForUserAsync(Long userId, String type, String title, String message, String link) {
+        try {
+            createForUser(userId, type, title, message, link);
+        } catch (RuntimeException ex) {
+            log.error("Không lưu được thông báo cho userId={}: {}", userId, ex.getMessage(), ex);
+        }
     }
 
     public List<Notification> getLatestByUser(Long userId) {

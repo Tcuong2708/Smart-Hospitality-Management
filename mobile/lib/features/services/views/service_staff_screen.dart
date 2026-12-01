@@ -8,6 +8,7 @@ import 'package:image/image.dart' as img;
 import 'package:may_hotel_app/services/hotel_api_client.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:screenshot/screenshot.dart';
+import 'service_staff_order_screen.dart';
 
 class ServiceStaffScreen extends StatefulWidget {
   const ServiceStaffScreen({super.key});
@@ -72,6 +73,37 @@ class _ServiceStaffScreenState extends State<ServiceStaffScreen> {
       }
     } catch (error) {
       debugPrint('Không thể đồng bộ phiếu dịch vụ: $error');
+    }
+  }
+
+  Future<void> _openAssistedOrder() async {
+    final requestGroupId = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (_) => const ServiceStaffOrderScreen()),
+    );
+    if (!mounted || requestGroupId == null) return;
+
+    try {
+      final items = await _loadRequests();
+      if (!mounted) return;
+      _knownRequestIds.addAll(items.map((item) => item.groupId));
+      setState(() => _requests = Future.value(items));
+      final created = items.where((item) => item.groupId == requestGroupId);
+      if (created.isEmpty) {
+        _showMessage(
+          'Đã tạo đơn nhưng chưa tải được hóa đơn. Vui lòng làm mới danh sách.',
+          isError: true,
+        );
+        return;
+      }
+      await _previewReceipt(created.first);
+    } catch (error) {
+      if (mounted) {
+        _showMessage(
+          'Đã tạo đơn nhưng không thể tải hóa đơn: $error',
+          isError: true,
+        );
+      }
     }
   }
 
@@ -373,6 +405,16 @@ class _ServiceStaffScreenState extends State<ServiceStaffScreen> {
                 request.roomName,
                 style: const TextStyle(color: Colors.black, fontSize: 14),
               ),
+            if (request.guestName.isNotEmpty)
+              Text(
+                request.guestName,
+                style: const TextStyle(color: Colors.black, fontSize: 14),
+              ),
+            if (request.phone.isNotEmpty)
+              Text(
+                request.phone,
+                style: const TextStyle(color: Colors.black, fontSize: 14),
+              ),
             const SizedBox(height: 15),
             _receiptRow(
               name: 'Tên dịch vụ',
@@ -456,6 +498,11 @@ class _ServiceStaffScreenState extends State<ServiceStaffScreen> {
           style: TextStyle(fontWeight: FontWeight.w700),
         ),
         actions: [
+          IconButton(
+            tooltip: 'Tạo đơn hỗ trợ',
+            onPressed: _openAssistedOrder,
+            icon: const Icon(Icons.add_shopping_cart_rounded),
+          ),
           IconButton(
             tooltip: 'Làm mới',
             onPressed: _refreshSilently,
@@ -760,6 +807,13 @@ class _ServiceStaffScreenState extends State<ServiceStaffScreen> {
                           style: TextStyle(color: Colors.grey.shade700),
                         ),
                       Text(
+                        request.sourceLabel,
+                        style: TextStyle(
+                          color: Colors.grey.shade600,
+                          fontSize: 12,
+                        ),
+                      ),
+                      Text(
                         request.displayTime,
                         style: TextStyle(
                           color: Colors.grey.shade600,
@@ -906,6 +960,8 @@ class _ServiceRequest {
   final String invoiceId;
   final String roomName;
   final String guestName;
+  final String phone;
+  final String bookingSource;
   final String status;
   final DateTime? orderedAt;
   final List<Map<String, dynamic>> items;
@@ -916,6 +972,8 @@ class _ServiceRequest {
     required this.invoiceId,
     required this.roomName,
     required this.guestName,
+    required this.phone,
+    required this.bookingSource,
     required this.status,
     required this.orderedAt,
     required this.items,
@@ -940,6 +998,8 @@ class _ServiceRequest {
       invoiceId: first['invoiceId']?.toString() ?? '',
       roomName: first['roomName']?.toString() ?? '',
       guestName: first['guestName']?.toString() ?? '',
+      phone: first['phone']?.toString() ?? '',
+      bookingSource: first['bookingSource']?.toString() ?? '',
       status: status,
       orderedAt: DateTime.tryParse(first['orderedAt']?.toString() ?? ''),
       items: tickets,
@@ -966,5 +1026,17 @@ class _ServiceRequest {
     String two(int number) => number.toString().padLeft(2, '0');
     return '${two(local.hour)}:${two(local.minute)} · '
         '${two(local.day)}/${two(local.month)}/${local.year}';
+  }
+
+  String get sourceLabel {
+    return switch (bookingSource.trim().toUpperCase()) {
+      'WALK_IN' => 'Khách vãng lai',
+      'CHATBOT' => 'Khách đặt qua chatbot',
+      'WEB' => 'Khách đặt qua website',
+      'MOBILE' => 'Khách đặt qua ứng dụng',
+      'RECEPTION' || 'RECEPTION_MOBILE' => 'Khách do lễ tân tạo',
+      'LEGACY_API' => 'Khách đặt qua hệ thống',
+      _ => 'Nguồn khách chưa xác định',
+    };
   }
 }

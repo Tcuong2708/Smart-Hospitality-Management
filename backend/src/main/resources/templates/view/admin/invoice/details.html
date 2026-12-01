@@ -183,8 +183,8 @@
                 <td colspan="4" class="text-center fw-bold py-3 fs-6 text-success border-0 rounded-bottom">
                   <i class="bi bi-star-fill text-warning me-2"></i>Khách hàng tích lũy thêm:
                   <span id="earned-points" class="fw-extrabold text-primary"
-                        th:text="'+ ' + ${#numbers.formatDecimal(invoice.totalPrice / 100000, 0, 'COMMA', 0, 'POINT')} + ' Điểm'">+ 0 Điểm</span>
-                  sau khi thanh toán đơn hàng này.
+                        th:text="'+ ' + ${#numbers.formatDecimal(invoice.totalPrice / 100000, 0, 'COMMA', 0, 'POINT')} + ' Điểm'">+ 0 Điểm                        </span>
+                        chỉ được cộng sau khi khách trả phòng và hóa đơn đã thanh toán đầy đủ.
                 </td>
               </tr>
               </tbody>

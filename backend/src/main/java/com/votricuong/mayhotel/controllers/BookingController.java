@@ -43,6 +43,7 @@ public class BookingController extends BaseController {
     private final com.votricuong.mayhotel.services.VNPayService vnPayService;
     private final com.votricuong.mayhotel.services.PromotionService promotionService;
     private final com.votricuong.mayhotel.services.DepositPaymentService depositPaymentService;
+    private final com.votricuong.mayhotel.services.BookingConfirmationService bookingConfirmationService;
 
     public BookingController(RoomRepository roomRepository, 
                              ServiceRepository serviceRepository, 
@@ -60,7 +61,8 @@ public class BookingController extends BaseController {
                              com.votricuong.mayhotel.services.BookingAvailabilityService bookingAvailabilityService,
                              com.votricuong.mayhotel.services.VNPayService vnPayService,
                              com.votricuong.mayhotel.services.PromotionService promotionService,
-                             com.votricuong.mayhotel.services.DepositPaymentService depositPaymentService) {
+                             com.votricuong.mayhotel.services.DepositPaymentService depositPaymentService,
+                             com.votricuong.mayhotel.services.BookingConfirmationService bookingConfirmationService) {
         this.roomRepository = roomRepository;
         this.serviceRepository = serviceRepository;
         this.bookingOrderRepository = bookingOrderRepository;
@@ -78,6 +80,7 @@ public class BookingController extends BaseController {
         this.vnPayService = vnPayService;
         this.promotionService = promotionService;
         this.depositPaymentService = depositPaymentService;
+        this.bookingConfirmationService = bookingConfirmationService;
     }
 
     // 1. SELECT SERVICES (Redirect to checkout with services)
@@ -668,6 +671,7 @@ public class BookingController extends BaseController {
             invoice.setLoyaltyFinalized(false);
             invoiceRepository.save(invoice);
             if (payAtHotel) {
+                bookingConfirmationService.sendForBooking(generatedMaHD);
                 noShowPredictionService.analyzeAndSave(generatedMaHD);
                 redirectAttributes.addFlashAttribute("success",
                         "Đặt phòng thành công. Quý khách thanh toán tại khách sạn khi nhận phòng.");
@@ -878,7 +882,7 @@ public class BookingController extends BaseController {
 
     // 8. SUCCESS
     @GetMapping("/success")
-    public String success(Model model) {
+    public String success(Model model, HttpSession session) {
         setPageTitle(model, "Đặt phòng thành công");
 
         Object rawId = model.asMap().get("successBookingId");
@@ -895,31 +899,39 @@ public class BookingController extends BaseController {
 
         if (bookingId != null) {
             final Long resolvedBookingId = bookingId;
-            bookingOrderRepository.findById(resolvedBookingId).ifPresent(order -> {
-                model.addAttribute("order", order);
-                model.addAttribute("maDatPhong", order.getId());
+            com.votricuong.mayhotel.documents.BookingOrder order =
+                    bookingOrderRepository.findById(resolvedBookingId).orElse(null);
+            if (order == null) return "redirect:/";
+            if (session.getAttribute("user") == null
+                    && !"CHATBOT".equalsIgnoreCase(order.getBookingSource())) {
+                return "redirect:/";
+            }
+            bookingConfirmationService.sendForBooking(resolvedBookingId);
+            model.addAttribute("order", order);
+            model.addAttribute("maDatPhong", order.getId());
 
-                List<Invoice> invoices = invoiceRepository.findByBookingId(resolvedBookingId);
-                model.addAttribute("hoaDon", invoices != null && !invoices.isEmpty() ? invoices.get(0) : null);
+            List<Invoice> invoices = invoiceRepository.findByBookingId(resolvedBookingId);
+            model.addAttribute("hoaDon", invoices != null && !invoices.isEmpty() ? invoices.get(0) : null);
 
-                List<com.votricuong.mayhotel.documents.BookingDetail> details =
-                        bookingDetailRepository.findByBookingId(resolvedBookingId);
-                if (details != null) {
-                    details.stream().filter(detail -> detail.getRoomId() != null).findFirst().ifPresent(detail ->
-                        roomRepository.findById(detail.getRoomId()).ifPresent(room -> {
-                            model.addAttribute("phong", room);
-                            if (room.getRoomTypeId() != null) {
-                                roomTypeRepository.findById(room.getRoomTypeId())
-                                        .ifPresent(type -> model.addAttribute("loaiPhong", type));
-                            }
-                        })
-                    );
-                }
+            List<com.votricuong.mayhotel.documents.BookingDetail> details =
+                    bookingDetailRepository.findByBookingId(resolvedBookingId);
+            if (details != null) {
+                details.stream().filter(detail -> detail.getRoomId() != null).findFirst().ifPresent(detail ->
+                    roomRepository.findById(detail.getRoomId()).ifPresent(room -> {
+                        model.addAttribute("phong", room);
+                        if (room.getRoomTypeId() != null) {
+                            roomTypeRepository.findById(room.getRoomTypeId())
+                                    .ifPresent(type -> model.addAttribute("loaiPhong", type));
+                        }
+                    })
+                );
+            }
 
-                model.addAttribute("soDem", calculateNights(order));
-                customerRepository.findById(order.getCustomerId())
-                        .ifPresent(customer -> model.addAttribute("customer", customer));
-            });
+            model.addAttribute("soDem", calculateNights(order));
+            customerRepository.findById(order.getCustomerId())
+                    .ifPresent(customer -> model.addAttribute("customer", customer));
+        } else if (session.getAttribute("user") == null) {
+            return "redirect:/";
         }
         return "view/booking/success";
     }

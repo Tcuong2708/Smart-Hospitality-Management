@@ -1,8 +1,13 @@
 package com.votricuong.mayhotel.services;
 
+import jakarta.mail.internet.MimeMessage;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
+
+import java.nio.charset.StandardCharsets;
 
 @Service
 public class EmailService {
@@ -38,6 +43,27 @@ public class EmailService {
             
         } catch (Exception e) {
             throw new IllegalStateException("Không thể gửi email OTP.", e);
+        }
+    }
+
+    public void sendBookingConfirmationEmail(String toEmail, String customerName, Long bookingId,
+                                             Long invoiceId, byte[] invoicePdf) {
+        try {
+            MimeMessage message = mailSender.createMimeMessage();
+            MimeMessageHelper helper = new MimeMessageHelper(message, true, StandardCharsets.UTF_8.name());
+            helper.setTo(toEmail);
+            helper.setSubject("Xác nhận đặt phòng thành công - MAY HOTEL #" + bookingId);
+            helper.setText("Xin chào " + customerName + ",\n\n"
+                    + "Đặt phòng của quý khách đã được xác nhận thành công.\n"
+                    + "Mã đặt phòng: " + bookingId + "\n"
+                    + "Mã hóa đơn: " + invoiceId + "\n\n"
+                    + "Hóa đơn PDF được đính kèm trong email này. Vui lòng lưu lại để đối chiếu khi nhận phòng.\n\n"
+                    + "Trân trọng,\nMAY HOTEL", false);
+            helper.addAttachment("hoa-don-dat-phong-" + bookingId + ".pdf",
+                    new ByteArrayResource(invoicePdf), "application/pdf");
+            mailSender.send(message);
+        } catch (Exception exception) {
+            throw new IllegalStateException("Không thể gửi email xác nhận đặt phòng.", exception);
         }
     }
 }

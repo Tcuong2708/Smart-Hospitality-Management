@@ -22,6 +22,20 @@ public class ServiceTicket {
     
     @Field("booking_id")
     private Long bookingId;
+
+    @Field("invoice_id")
+    private Long invoiceId;
+
+    @Field("guest_name")
+    private String guestName;
+
+    private String phone;
+
+    @Field("room_name")
+    private String roomName;
+
+    @Field("booking_source")
+    private String bookingSource;
     
     @Field("service_id")
     private Long serviceId;

@@ -129,6 +129,9 @@ public class Invoice {
     @org.springframework.data.mongodb.core.mapping.Field("loyalty_finalized")
     private Boolean loyaltyFinalized;
 
+    @org.springframework.data.mongodb.core.mapping.Field("booking_confirmation_email_sent")
+    private Boolean bookingConfirmationEmailSent;
+
     @org.springframework.data.mongodb.core.mapping.Field("payment_history")
     private List<PaymentTransaction> paymentHistory;
 

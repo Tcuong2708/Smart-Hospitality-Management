@@ -107,6 +107,7 @@ public class LoyaltyService {
     public synchronized int awardPointsForPaidInvoice(Invoice invoice) {
         if (invoice == null || invoice.getId() == null
                 || !Boolean.TRUE.equals(invoice.getIsPaid())
+                || !"Completed".equalsIgnoreCase(invoice.getInvoiceStatus())
                 || invoice.getTotalAmount() == null
                 || invoice.getTotalAmount() <= 0) {
             return 0;

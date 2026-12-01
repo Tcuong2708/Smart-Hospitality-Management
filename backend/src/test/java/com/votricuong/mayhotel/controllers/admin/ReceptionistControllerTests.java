@@ -168,7 +168,7 @@ class ReceptionistControllerTests {
                 BookingOrder.builder().id(22L).isFaceVerified(true).build()));
 
         RedirectAttributesModelMap redirectAttributes = new RedirectAttributesModelMap();
-        String redirect = controller.executeCheckIn(18L, 117L, false, redirectAttributes);
+        String redirect = controller.executeCheckIn(18L, 117L, redirectAttributes);
 
         assertThat(redirect).isEqualTo("redirect:/receptionist/check-in");
         assertThat(redirectAttributes.getFlashAttributes().get("error"))
@@ -196,7 +196,7 @@ class ReceptionistControllerTests {
                 BookingOrder.builder().id(22L).isFaceVerified(false).build()));
 
         RedirectAttributesModelMap redirectAttributes = new RedirectAttributesModelMap();
-        String redirect = controller.executeCheckIn(18L, 59L, false, redirectAttributes);
+        String redirect = controller.executeCheckIn(18L, 59L, redirectAttributes);
 
         assertThat(redirect).isEqualTo("redirect:/receptionist/check-in");
         assertThat(redirectAttributes.getFlashAttributes().get("error"))
@@ -264,7 +264,7 @@ class ReceptionistControllerTests {
         when(bookingAvailabilityService.isRoomOccupiedOn(any(), any())).thenReturn(true);
 
         RedirectAttributesModelMap redirectAttributes = new RedirectAttributesModelMap();
-        controller.executeCheckIn(18L, 59L, false, redirectAttributes);
+        controller.executeCheckIn(18L, 59L, redirectAttributes);
 
         assertThat(redirectAttributes.getFlashAttributes().get("error"))
                 .isEqualTo("Phòng này đang có khách lưu trú, không thể gán cho phiếu check-in.");

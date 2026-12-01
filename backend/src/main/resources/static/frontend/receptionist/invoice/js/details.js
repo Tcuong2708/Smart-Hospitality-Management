@@ -124,11 +124,6 @@ async function fetchInvoiceDetails(id) {
     const elInvTotal = document.getElementById('invoice-total');
     if (elInvTotal) elInvTotal.textContent = formatMoney(finalPrice);
 
-    // Tích lũy điểm (100.000 VNĐ = 1 điểm)
-    const earnedPoints = Math.floor(finalPrice / 100000);
-    const elEarnedPoints = document.getElementById('earned-points');
-    if (elEarnedPoints) elEarnedPoints.textContent = `+ ${earnedPoints} Điểm`;
-
     // Logic đổi điểm modal
     const pointsInput = document.getElementById('points-to-use');
     const previewDiscount = document.getElementById('discount-preview-amount');

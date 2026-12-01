@@ -12,6 +12,7 @@ class RoomModel {
   final String roomType;
   final String statusLabel;
   final String statusNote;
+  final String viewDirection;
 
   RoomModel({
     required this.maPhong,
@@ -25,6 +26,7 @@ class RoomModel {
     this.roomType = '',
     this.statusLabel = 'Trống',
     this.statusNote = '',
+    this.viewDirection = '',
   });
 
   factory RoomModel.fromJson(Map<String, dynamic> json) {
@@ -35,7 +37,7 @@ class RoomModel {
       processedImg = rawImg;
     } else if (rawImg.isNotEmpty) {
       final String baseUrl = dotenv.env['BASE_URL'] ?? "http://10.0.2.2:8080";
-      processedImg = baseUrl + "/images/" + rawImg;
+      processedImg = '$baseUrl/images/$rawImg';
     } else {
       processedImg = "https://via.placeholder.com/150";
     }
@@ -58,6 +60,9 @@ class RoomModel {
       statusLabel: (json['statusLabel'] ?? json['status'] ?? 'Trống')
           .toString(),
       statusNote: (json['statusNote'] ?? '').toString(),
+      viewDirection:
+          (json['viewDirection'] ?? json['view'] ?? json['direction'] ?? '')
+              .toString(),
     );
   }
 }

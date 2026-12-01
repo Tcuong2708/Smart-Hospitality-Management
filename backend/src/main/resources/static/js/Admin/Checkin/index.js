@@ -93,10 +93,6 @@ async function fetchCheckinData() {
                 <td class="text-center">
                     <form onsubmit="submitCheckin(event, ${item.id})" class="d-flex flex-column gap-2 p-2 rounded bg-light border">
                         ${roomSelectionHTML}
-                        <div class="form-check form-switch m-0 text-start ps-5">
-                            <input class="form-check-input cursor-pointer" type="checkbox" name="isPaidUpfront" value="true" id="checkPaid-${item.id}" ${isGuest ? 'checked' : ''}>
-                            <label class="form-check-label small fw-bold text-secondary" for="checkPaid-${item.id}" style="font-size: 0.75rem;">Thu trước 1 đêm (TM)</label>
-                        </div>
                         <button type="submit" class="btn btn-sm text-white w-100 rounded-pill fw-bold small py-1 shadow-sm border-0" style="background: linear-gradient(135deg, #C5A017, #d4af37); transition: all 0.3s;" ${!item.isVerified ? 'disabled' : ''}>
                             <i class="bi bi-check2-circle me-1"></i> Duyệt nhận phòng
                         </button>
@@ -539,10 +535,8 @@ window.submitCheckin = function(event, id) {
     if (!confirm('Xác nhận số phòng vật lý bàn giao, lập biên bản cọc và tiến hành Check-in?')) {
         return;
     }
-    const isPaidUpfront = form.querySelector('input[name="isPaidUpfront"]').checked;
     const query = new URLSearchParams({
-        maPhong,
-        isPaidUpfront: String(isPaidUpfront)
+        maPhong
     });
     window.location.assign(`/receptionist/checkin/execute/${id}?${query.toString()}`);
 };

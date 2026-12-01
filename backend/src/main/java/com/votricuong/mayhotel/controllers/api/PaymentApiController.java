@@ -104,6 +104,8 @@ public class PaymentApiController {
 
         // 4. Kiểm tra xem hóa đơn đã được thanh toán trước đó chưa
         if (OnlineBookingPolicy.DEPOSIT_PAID.equalsIgnoreCase(invoice.getDepositStatus())) {
+            depositPaymentService.confirmDeposit(invoice, vnp_TxnRef, vnp_Amount, vnp_BankCode,
+                    vnp_ResponseCode, "VNPay gửi lại callback cho giao dịch đã xác nhận");
             response.put("RspCode", "02");
             response.put("Message", "Order already confirmed");
             return ResponseEntity.ok(response);
