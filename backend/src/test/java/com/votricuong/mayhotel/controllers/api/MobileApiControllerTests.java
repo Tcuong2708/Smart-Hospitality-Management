@@ -23,6 +23,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.ResponseEntity;
 
 import java.util.Collections;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -40,9 +43,10 @@ class MobileApiControllerTests {
     private InvoiceRepository invoiceRepository;
     private ServiceRepository serviceRepository;
     private ServiceTicketRepository serviceTicketRepository;
-    private SequenceGeneratorService sequenceGeneratorService;
+    private FakeSequenceGeneratorService sequenceGeneratorService;
     private MobileTokenService mobileTokenService;
     private CustomerRepository customerRepository;
+    private BookingDetailRepository bookingDetailRepository;
     private UserRepository userRepository;
     private OtpCodeRepository otpCodeRepository;
     private MobileApiController controller;
@@ -53,12 +57,12 @@ class MobileApiControllerTests {
         invoiceRepository = mock(InvoiceRepository.class);
         serviceRepository = mock(ServiceRepository.class);
         serviceTicketRepository = mock(ServiceTicketRepository.class);
-        sequenceGeneratorService = mock(SequenceGeneratorService.class);
+        sequenceGeneratorService = new FakeSequenceGeneratorService();
         mobileTokenService = mock(MobileTokenService.class);
         customerRepository = mock(CustomerRepository.class);
         userRepository = mock(UserRepository.class);
         otpCodeRepository = mock(OtpCodeRepository.class);
-        BookingDetailRepository bookingDetailRepository = mock(BookingDetailRepository.class);
+        bookingDetailRepository = mock(BookingDetailRepository.class);
         controller = new MobileApiController(
                 null, serviceRepository, invoiceRepository, userRepository, null, otpCodeRepository, null,
                 bookingOrderRepository, bookingDetailRepository,
@@ -80,8 +84,8 @@ class MobileApiControllerTests {
                 .build();
         when(otpCodeRepository.findTopByIdentifierOrderByCreatedAtDesc("guest@example.com"))
                 .thenReturn(Optional.of(verifiedOtp));
-        when(sequenceGeneratorService.generateSequence("users_sequence")).thenReturn(120L);
-        when(sequenceGeneratorService.generateSequence("customers_sequence")).thenReturn(220L);
+        sequenceGeneratorService.enqueue("users_sequence", 120L);
+        sequenceGeneratorService.enqueue("customers_sequence", 220L);
         when(userRepository.save(org.mockito.ArgumentMatchers.any(User.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -235,8 +239,7 @@ class MobileApiControllerTests {
         when(invoiceRepository.findByBookingId(88L)).thenReturn(List.of(invoice));
         when(serviceRepository.findById(1L)).thenReturn(Optional.of(motorbike));
         when(serviceRepository.findById(2L)).thenReturn(Optional.of(water));
-        when(sequenceGeneratorService.generateSequence("service_tickets_sequence"))
-                .thenReturn(101L, 102L);
+        sequenceGeneratorService.enqueue("service_tickets_sequence", 101L, 102L);
 
         ResponseEntity<ApiResponse<Map<String, Object>>> response = controller.orderServiceBatch("Bearer customer", Map.of(
                 "bookingId", 88,
@@ -265,5 +268,108 @@ class MobileApiControllerTests {
                     && tickets.get(0).getOrderedAt().equals(tickets.get(1).getOrderedAt());
         }));
         verify(invoiceRepository).save(invoice);
+    }
+
+    @Test
+    void serviceStaffCanCreateAStandaloneWalkInServiceInvoice() {
+        when(mobileTokenService.verifyAuthorization("Bearer service-staff"))
+                .thenReturn(new MobileTokenService.Claims(6L, 6L, "SERVICE_STAFF", Long.MAX_VALUE));
+        sequenceGeneratorService.enqueue("invoices_sequence", 500L);
+        sequenceGeneratorService.enqueue("service_tickets_sequence", 501L);
+        when(serviceRepository.findById(12L))
+                .thenReturn(Optional.of(Service.builder().id(12L).name("Giặt ủi").price(120_000D).build()));
+
+        ResponseEntity<?> response = controller.createServiceStaffOrder("Bearer service-staff", Map.of(
+                "guestName", "Nguyễn Văn Khách",
+                "phone", "0901234567",
+                "items", List.of(Map.of("serviceId", 12, "quantity", 1))));
+
+        assertThat(response.getStatusCode().is2xxSuccessful()).isTrue();
+        ApiResponse<?> body = (ApiResponse<?>) response.getBody();
+        Map<?, ?> data = (Map<?, ?>) body.getData();
+        assertThat(data.get("invoiceId")).isEqualTo(500L);
+        assertThat(data.get("guestName")).isEqualTo("Nguyễn Văn Khách");
+        assertThat(data.get("roomName")).isEqualTo("Khách vãng lai");
+        assertThat(data.get("serviceTotal")).isEqualTo(120_000D);
+        ArgumentCaptor<Invoice> invoiceCaptor = ArgumentCaptor.forClass(Invoice.class);
+        verify(invoiceRepository).save(invoiceCaptor.capture());
+        assertThat(invoiceCaptor.getValue().getBookingId()).isNull();
+        assertThat(invoiceCaptor.getValue().getGuestName()).isEqualTo("Nguyễn Văn Khách");
+        assertThat(invoiceCaptor.getValue().getTotalAmount()).isEqualTo(120_000D);
+        verify(serviceTicketRepository).saveAll(org.mockito.ArgumentMatchers.argThat(saved -> {
+            List<ServiceTicket> tickets = new java.util.ArrayList<>();
+            saved.forEach(tickets::add);
+            return tickets.size() == 1
+                    && tickets.get(0).getInvoiceId().equals(500L)
+                    && tickets.get(0).getGuestName().equals("Nguyễn Văn Khách")
+                    && tickets.get(0).getBookingSource().equals("WALK_IN");
+        }));
+    }
+
+    @Test
+    void serviceStaffCanOrderForAChatbotBookingWithoutCustomerLogin() {
+        when(mobileTokenService.verifyAuthorization("Bearer service-staff"))
+                .thenReturn(new MobileTokenService.Claims(6L, 6L, "SERVICE_STAFF", Long.MAX_VALUE));
+        BookingOrder booking = BookingOrder.builder()
+                .id(88L)
+                .customerId(77L)
+                .bookingSource("CHATBOT")
+                .status("Đang lưu trú")
+                .build();
+        Customer customer = Customer.builder()
+                .id(77L)
+                .fullName("Khách chatbot")
+                .phone("0901234567")
+                .build();
+        Invoice invoice = Invoice.builder()
+                .id(58L)
+                .bookingId(88L)
+                .totalAmount(1_000_000D)
+                .guestName("Khách chatbot")
+                .phone("0901234567")
+                .build();
+        when(bookingOrderRepository.findById(88L)).thenReturn(Optional.of(booking));
+        when(customerRepository.findById(77L)).thenReturn(Optional.of(customer));
+        when(invoiceRepository.findByBookingId(88L)).thenReturn(List.of(invoice));
+        when(serviceRepository.findById(12L))
+                .thenReturn(Optional.of(Service.builder().id(12L).name("Giặt ủi").price(120_000D).build()));
+        sequenceGeneratorService.enqueue("service_tickets_sequence", 502L);
+
+        ResponseEntity<?> response = controller.createServiceStaffOrder("Bearer service-staff", Map.of(
+                "bookingId", 88,
+                "items", List.of(Map.of("serviceId", 12, "quantity", 1))));
+
+        assertThat(response.getStatusCode().is2xxSuccessful()).isTrue();
+        assertThat(invoice.getTotalAmount()).isEqualTo(1_120_000D);
+        verify(serviceTicketRepository).saveAll(org.mockito.ArgumentMatchers.argThat(saved -> {
+            List<ServiceTicket> tickets = new java.util.ArrayList<>();
+            saved.forEach(tickets::add);
+            return tickets.size() == 1
+                    && tickets.get(0).getBookingId().equals(88L)
+                    && tickets.get(0).getInvoiceId().equals(58L)
+                    && tickets.get(0).getBookingSource().equals("CHATBOT");
+        }));
+    }
+
+    private static class FakeSequenceGeneratorService extends SequenceGeneratorService {
+        private final Map<String, Deque<Long>> sequences = new HashMap<>();
+
+        private FakeSequenceGeneratorService() {
+            super(null);
+        }
+
+        private void enqueue(String sequenceName, Long... values) {
+            Deque<Long> queue = sequences.computeIfAbsent(sequenceName, ignored -> new ArrayDeque<>());
+            Collections.addAll(queue, values);
+        }
+
+        @Override
+        public long generateSequence(String sequenceName) {
+            Deque<Long> queue = sequences.get(sequenceName);
+            if (queue == null || queue.isEmpty()) {
+                throw new AssertionError("No test sequence values configured for " + sequenceName);
+            }
+            return queue.removeFirst();
+        }
     }
 }

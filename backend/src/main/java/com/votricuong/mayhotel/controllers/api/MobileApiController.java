@@ -62,11 +62,12 @@ public class MobileApiController {
     private final com.votricuong.mayhotel.services.AuthService authService;
     private final com.votricuong.mayhotel.services.IdentityVerificationService identityVerificationService;
     private final com.votricuong.mayhotel.services.NfcDemoProofService nfcDemoProofService;
+    private final com.votricuong.mayhotel.services.BookingConfirmationService bookingConfirmationService;
     private final org.springframework.data.mongodb.core.MongoTemplate mongoTemplate;
     private final boolean legacyIdentityResultEnabled;
 
     @org.springframework.beans.factory.annotation.Autowired
-    public MobileApiController(RoomRepository roomRepository, ServiceRepository serviceRepository, InvoiceRepository invoiceRepository, UserRepository userRepository, EmailService emailService, OtpCodeRepository otpCodeRepository, com.votricuong.mayhotel.repositories.RoomTypeRepository roomTypeRepository, BookingOrderRepository bookingOrderRepository, BookingDetailRepository bookingDetailRepository, ServiceTicketRepository serviceTicketRepository, CustomerRepository customerRepository, SequenceGeneratorService sequenceGeneratorService, com.votricuong.mayhotel.services.LoyaltyService loyaltyService, BookingAvailabilityService bookingAvailabilityService, com.votricuong.mayhotel.services.NoShowPredictionService noShowPredictionService, com.votricuong.mayhotel.services.MobileTokenService mobileTokenService, com.votricuong.mayhotel.services.RoomStatusService roomStatusService, com.votricuong.mayhotel.services.AuthService authService, com.votricuong.mayhotel.services.IdentityVerificationService identityVerificationService, com.votricuong.mayhotel.services.NfcDemoProofService nfcDemoProofService, org.springframework.data.mongodb.core.MongoTemplate mongoTemplate, @org.springframework.beans.factory.annotation.Value("${mobile.identity.legacy-client-results-enabled:false}") boolean legacyIdentityResultEnabled) {
+    public MobileApiController(RoomRepository roomRepository, ServiceRepository serviceRepository, InvoiceRepository invoiceRepository, UserRepository userRepository, EmailService emailService, OtpCodeRepository otpCodeRepository, com.votricuong.mayhotel.repositories.RoomTypeRepository roomTypeRepository, BookingOrderRepository bookingOrderRepository, BookingDetailRepository bookingDetailRepository, ServiceTicketRepository serviceTicketRepository, CustomerRepository customerRepository, SequenceGeneratorService sequenceGeneratorService, com.votricuong.mayhotel.services.LoyaltyService loyaltyService, BookingAvailabilityService bookingAvailabilityService, com.votricuong.mayhotel.services.NoShowPredictionService noShowPredictionService, com.votricuong.mayhotel.services.MobileTokenService mobileTokenService, com.votricuong.mayhotel.services.RoomStatusService roomStatusService, com.votricuong.mayhotel.services.AuthService authService, com.votricuong.mayhotel.services.IdentityVerificationService identityVerificationService, com.votricuong.mayhotel.services.NfcDemoProofService nfcDemoProofService, com.votricuong.mayhotel.services.BookingConfirmationService bookingConfirmationService, org.springframework.data.mongodb.core.MongoTemplate mongoTemplate, @org.springframework.beans.factory.annotation.Value("${mobile.identity.legacy-client-results-enabled:false}") boolean legacyIdentityResultEnabled) {
         this.roomRepository = roomRepository;
         this.serviceRepository = serviceRepository;
         this.invoiceRepository = invoiceRepository;
@@ -87,6 +88,7 @@ public class MobileApiController {
         this.authService = authService;
         this.identityVerificationService = identityVerificationService;
         this.nfcDemoProofService = nfcDemoProofService;
+        this.bookingConfirmationService = bookingConfirmationService;
         this.mongoTemplate = mongoTemplate;
         this.legacyIdentityResultEnabled = legacyIdentityResultEnabled;
     }
@@ -111,7 +113,7 @@ public class MobileApiController {
                 otpCodeRepository, roomTypeRepository, bookingOrderRepository, bookingDetailRepository,
                 serviceTicketRepository, customerRepository, sequenceGeneratorService, loyaltyService,
                 bookingAvailabilityService, noShowPredictionService, mobileTokenService, roomStatusService,
-                authService, null, null, null, true);
+                authService, null, null, null, null, true);
     }
 
     private String hashPassword(String password) {
@@ -1379,6 +1381,10 @@ public class MobileApiController {
                 tickets.add(ServiceTicket.builder()
                         .id(sequenceGeneratorService.generateSequence("service_tickets_sequence"))
                         .bookingId(bookingId)
+                        .invoiceId(invoice.getId())
+                        .guestName(invoice.getGuestName())
+                        .phone(invoice.getPhone())
+                        .bookingSource(order.getBookingSource())
                         .serviceId(service.getId())
                         .quantity(quantity)
                         .price(service.getPrice())
@@ -1454,6 +1460,9 @@ public class MobileApiController {
 
             order.setStatus(payAtHotel ? "Chờ nhận phòng" : "Chờ xác nhận thanh toán");
             bookingOrderRepository.save(order);
+            if (payAtHotel) {
+                bookingConfirmationService.sendForBooking(bookingId);
+            }
 
             int earnedPoints = 0;
 
@@ -1498,6 +1507,258 @@ public class MobileApiController {
         ).contains(normalized);
     }
 
+    @GetMapping("/service-staff/eligible-bookings")
+    public ResponseEntity<?> getServiceStaffEligibleBookings(
+            @RequestHeader(value = "Authorization", required = false) String authorization) {
+        ResponseEntity<?> denied = requireServiceStaff(authorization);
+        if (denied != null) return denied;
+
+        List<BookingOrder> checkedInOrders = bookingOrderRepository.findAll().stream()
+                .filter(order -> isCheckedInStatus(order.getStatus()))
+                .filter(order -> order.getId() != null)
+                .toList();
+        List<Long> bookingIds = checkedInOrders.stream().map(BookingOrder::getId).toList();
+        if (bookingIds.isEmpty()) {
+            return ResponseEntity.ok(ApiResponse.success("Không có khách đang lưu trú", List.of()));
+        }
+
+        Map<Long, Invoice> invoices = invoiceRepository.findByBookingIdIn(bookingIds).stream()
+                .filter(invoice -> invoice.getBookingId() != null)
+                .collect(Collectors.toMap(Invoice::getBookingId, invoice -> invoice,
+                        (first, ignored) -> first));
+        Map<Long, Customer> customers = customerRepository.findAll().stream()
+                .filter(customer -> customer.getId() != null)
+                .collect(Collectors.toMap(Customer::getId, customer -> customer,
+                        (first, ignored) -> first));
+        Map<Long, BookingDetail> details = bookingDetailRepository.findByBookingIdIn(bookingIds).stream()
+                .filter(detail -> detail.getBookingId() != null)
+                .collect(Collectors.toMap(BookingDetail::getBookingId, detail -> detail,
+                        (first, ignored) -> first));
+        Map<Long, Room> rooms = roomRepository.findAll().stream()
+                .filter(room -> room.getId() != null)
+                .collect(Collectors.toMap(Room::getId, room -> room,
+                        (first, ignored) -> first));
+
+        List<Map<String, Object>> eligible = checkedInOrders.stream()
+                .filter(order -> invoices.containsKey(order.getId()))
+                .sorted(Comparator.comparing(BookingOrder::getExpectedIn,
+                        Comparator.nullsLast(Comparator.reverseOrder())))
+                .map(order -> {
+                    Invoice invoice = invoices.get(order.getId());
+                    Customer customer = order.getCustomerId() == null
+                            ? null : customers.get(order.getCustomerId());
+                    BookingDetail detail = details.get(order.getId());
+                    Room room = detail == null || detail.getRoomId() == null
+                            ? null : rooms.get(detail.getRoomId());
+                    String guestName = customer != null ? customer.getFullName() : null;
+                    if ((guestName == null || guestName.isBlank()) && invoice != null) {
+                        guestName = invoice.getGuestName();
+                    }
+                    if (guestName == null || guestName.isBlank()) {
+                        guestName = "Khách lưu trú #" + order.getId();
+                    }
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("bookingId", order.getId());
+                    item.put("guestName", guestName);
+                    item.put("phone", customer != null && customer.getPhone() != null
+                            ? customer.getPhone() : invoice.getPhone());
+                    item.put("roomName", room == null ? "" : room.getName());
+                    item.put("bookingSource", order.getBookingSource() == null
+                            ? "LEGACY_API" : order.getBookingSource());
+                    item.put("status", order.getStatus());
+                    item.put("invoiceId", invoice.getId());
+                    return item;
+                })
+                .toList();
+        return ResponseEntity.ok(ApiResponse.success("Tải khách đang lưu trú thành công", eligible));
+    }
+
+    @PostMapping("/service-staff/orders")
+    public synchronized ResponseEntity<?> createServiceStaffOrder(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @RequestBody Map<String, Object> payload) {
+        ResponseEntity<?> denied = requireServiceStaff(authorization);
+        if (denied != null) return denied;
+
+        try {
+            com.votricuong.mayhotel.services.MobileTokenService.Claims claims =
+                    mobileTokenService.verifyAuthorization(authorization);
+            Object rawBookingId = payload.get("bookingId");
+            Long bookingId = null;
+            if (rawBookingId != null && !rawBookingId.toString().isBlank()) {
+                try {
+                    bookingId = Long.valueOf(rawBookingId.toString());
+                } catch (NumberFormatException ex) {
+                    throw new IllegalArgumentException("Mã đặt phòng không hợp lệ");
+                }
+                if (bookingId <= 0) throw new IllegalArgumentException("Mã đặt phòng không hợp lệ");
+            }
+
+            Object rawItems = payload.get("items");
+            if (!(rawItems instanceof List<?> items) || items.isEmpty()) {
+                throw new IllegalArgumentException("Chọn ít nhất một dịch vụ");
+            }
+            LinkedHashMap<Long, Integer> requestedQuantities = new LinkedHashMap<>();
+            for (Object rawItem : items) {
+                if (!(rawItem instanceof Map<?, ?> item)) {
+                    throw new IllegalArgumentException("Dữ liệu dịch vụ không hợp lệ");
+                }
+                Long serviceId;
+                int quantity;
+                try {
+                    serviceId = Long.valueOf(String.valueOf(item.get("serviceId")));
+                    quantity = Integer.parseInt(String.valueOf(item.get("quantity")));
+                } catch (NumberFormatException ex) {
+                    throw new IllegalArgumentException("Mã hoặc số lượng dịch vụ không hợp lệ");
+                }
+                if (serviceId <= 0 || quantity <= 0) {
+                    throw new IllegalArgumentException("Mã và số lượng dịch vụ phải lớn hơn 0");
+                }
+                requestedQuantities.merge(serviceId, quantity, Math::addExact);
+            }
+
+            BookingOrder order = null;
+            Customer customer = null;
+            Invoice invoice = null;
+            String guestName;
+            String phone;
+            String roomName = "Khách vãng lai";
+            String bookingSource = "WALK_IN";
+            if (bookingId != null) {
+                order = bookingOrderRepository.findById(bookingId)
+                        .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn đặt phòng"));
+                if (!isCheckedInStatus(order.getStatus())) {
+                    throw new IllegalArgumentException("Chỉ hỗ trợ đặt dịch vụ cho khách đang lưu trú");
+                }
+                invoice = invoiceRepository.findByBookingId(bookingId).stream().findFirst()
+                        .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy hóa đơn của khách"));
+                customer = order.getCustomerId() == null
+                        ? null : customerRepository.findById(order.getCustomerId()).orElse(null);
+                guestName = customer != null && customer.getFullName() != null
+                        ? customer.getFullName() : invoice.getGuestName();
+                if (guestName == null || guestName.isBlank()) guestName = "Khách lưu trú #" + bookingId;
+                phone = customer != null && customer.getPhone() != null
+                        ? customer.getPhone() : invoice.getPhone();
+                bookingSource = order.getBookingSource() == null
+                        ? "LEGACY_API" : order.getBookingSource();
+                BookingDetail detail = bookingDetailRepository.findByBookingId(bookingId).stream()
+                        .findFirst().orElse(null);
+                if (detail != null && detail.getRoomId() != null) {
+                    roomName = roomRepository.findById(detail.getRoomId())
+                            .map(Room::getName).orElse("");
+                } else {
+                    roomName = "";
+                }
+            } else {
+                guestName = com.votricuong.mayhotel.utils.InputValidator.requiredText(
+                        Objects.toString(payload.get("guestName"), null), "Họ tên khách", 100);
+                String rawPhone = com.votricuong.mayhotel.utils.InputValidator.optionalText(
+                        Objects.toString(payload.get("phone"), null), "Số điện thoại", 20);
+                phone = rawPhone.isBlank() ? null
+                        : com.votricuong.mayhotel.utils.InputValidator.phone(rawPhone);
+            }
+
+            List<Service> services = new ArrayList<>();
+            List<Map<String, Object>> receiptItems = new ArrayList<>();
+            double serviceTotal = 0D;
+            for (Map.Entry<Long, Integer> requested : requestedQuantities.entrySet()) {
+                Service service = serviceRepository.findById(requested.getKey())
+                        .orElseThrow(() -> new IllegalArgumentException(
+                                "Dịch vụ #" + requested.getKey() + " không tồn tại"));
+                double unitPrice = com.votricuong.mayhotel.utils.InputValidator.nonNegativeMoney(
+                        service.getPrice(), "Giá dịch vụ");
+                int quantity = requested.getValue();
+                double lineTotal = unitPrice * quantity;
+                serviceTotal += lineTotal;
+                services.add(service);
+
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("serviceId", service.getId());
+                item.put("serviceName", service.getName());
+                item.put("quantity", quantity);
+                item.put("unitPrice", unitPrice);
+                item.put("lineTotal", lineTotal);
+                receiptItems.add(item);
+            }
+            serviceTotal = com.votricuong.mayhotel.utils.InputValidator.nonNegativeMoney(
+                    serviceTotal, "Tổng tiền dịch vụ");
+
+            Date orderedAt = new Date();
+            if (invoice == null) {
+                invoice = Invoice.builder()
+                        .id(sequenceGeneratorService.generateSequence("invoices_sequence"))
+                        .staffId(claims.userId())
+                        .createdAt(orderedAt)
+                        .totalAmount(serviceTotal)
+                        .payMethod("CASH")
+                        .invoiceStatus("Pending")
+                        .guestName(guestName)
+                        .phone(phone)
+                        .guestCount(1)
+                        .isPaid(false)
+                        .surcharge(0D)
+                        .note("Hóa đơn dịch vụ khách vãng lai")
+                        .build();
+            } else {
+                invoice.setTotalAmount(
+                        com.votricuong.mayhotel.utils.InputValidator.nonNegativeMoney(
+                                (invoice.getTotalAmount() == null
+                                        ? 0D : invoice.getTotalAmount()) + serviceTotal,
+                                "Tổng hóa đơn"));
+            }
+            invoiceRepository.save(invoice);
+
+            String requestGroupId = UUID.randomUUID().toString();
+            List<ServiceTicket> tickets = new ArrayList<>();
+            for (int index = 0; index < services.size(); index++) {
+                Service service = services.get(index);
+                int quantity = requestedQuantities.get(service.getId());
+                tickets.add(ServiceTicket.builder()
+                        .id(sequenceGeneratorService.generateSequence("service_tickets_sequence"))
+                        .bookingId(bookingId)
+                        .invoiceId(invoice.getId())
+                        .guestName(guestName)
+                        .phone(phone)
+                        .roomName(roomName)
+                        .bookingSource(bookingSource)
+                        .serviceId(service.getId())
+                        .quantity(quantity)
+                        .price(service.getPrice())
+                        .requestGroupId(requestGroupId)
+                        .orderedAt(orderedAt)
+                        .status("PENDING")
+                        .build());
+            }
+            serviceTicketRepository.saveAll(tickets);
+
+            Map<String, Object> receipt = new LinkedHashMap<>();
+            receipt.put("title", "HÓA ĐƠN DỊCH VỤ");
+            receipt.put("hotelName", "MAY HOTEL");
+            receipt.put("address", "Tây Thạnh, TP.HCM");
+            receipt.put("hotline", "0123456789");
+            receipt.put("bookingId", bookingId);
+            receipt.put("invoiceId", invoice.getId());
+            receipt.put("requestGroupId", requestGroupId);
+            receipt.put("orderedAt", orderedAt);
+            receipt.put("guestName", guestName);
+            receipt.put("phone", phone);
+            receipt.put("roomName", roomName);
+            receipt.put("bookingSource", bookingSource);
+            receipt.put("items", receiptItems);
+            receipt.put("serviceTotal", serviceTotal);
+            receipt.put("invoiceTotal", invoice.getTotalAmount());
+            receipt.put("totalAmount", invoice.getTotalAmount());
+            receipt.put("message", "Cảm ơn quý khách đã sử dụng dịch vụ!");
+            return ResponseEntity.ok(ApiResponse.success("Đã tạo phiếu dịch vụ", receipt));
+        } catch (SecurityException ex) {
+            return securityError(ex);
+        } catch (ArithmeticException ex) {
+            return ResponseEntity.badRequest().body(ApiResponse.error("Tổng số lượng dịch vụ vượt giới hạn"));
+        } catch (Exception ex) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(ex.getMessage()));
+        }
+    }
+
     @GetMapping("/service-staff/tickets")
     public ResponseEntity<?> getServiceTicketsForStaff(
             @RequestHeader(value = "Authorization", required = false) String authorization) {
@@ -1509,7 +1770,11 @@ public class MobileApiController {
                 .collect(Collectors.toMap(BookingOrder::getId, order -> order, (first, ignored) -> first));
         Map<Long, Customer> customers = customerRepository.findAll().stream()
                 .collect(Collectors.toMap(Customer::getId, customer -> customer, (first, ignored) -> first));
-        Map<Long, Invoice> invoices = invoiceRepository.findAll().stream()
+        List<Invoice> allInvoices = invoiceRepository.findAll();
+        Map<Long, Invoice> invoicesById = allInvoices.stream()
+                .filter(invoice -> invoice.getId() != null)
+                .collect(Collectors.toMap(Invoice::getId, invoice -> invoice, (first, ignored) -> first));
+        Map<Long, Invoice> invoicesByBooking = allInvoices.stream()
                 .filter(invoice -> invoice.getBookingId() != null)
                 .collect(Collectors.toMap(Invoice::getBookingId, invoice -> invoice, (first, ignored) -> first));
         Map<Long, BookingDetail> bookingDetails = bookingDetailRepository.findAll().stream()
@@ -1523,10 +1788,24 @@ public class MobileApiController {
                     Map<String, Object> item = new LinkedHashMap<>();
                     Service service = services.get(ticket.getServiceId());
                     BookingOrder booking = bookings.get(ticket.getBookingId());
-                    Customer customer = booking != null ? customers.get(booking.getCustomerId()) : null;
-                    Invoice invoice = invoices.get(ticket.getBookingId());
+                    Customer customer = booking == null || booking.getCustomerId() == null
+                            ? null : customers.get(booking.getCustomerId());
+                    Invoice invoice = ticket.getInvoiceId() == null
+                            ? null : invoicesById.get(ticket.getInvoiceId());
+                    if (invoice == null && ticket.getBookingId() != null) {
+                        invoice = invoicesByBooking.get(ticket.getBookingId());
+                    }
                     BookingDetail detail = bookingDetails.get(ticket.getBookingId());
-                    Room room = detail != null ? rooms.get(detail.getRoomId()) : null;
+                    Room room = detail == null || detail.getRoomId() == null
+                            ? null : rooms.get(detail.getRoomId());
+                    String guestName = customer != null ? customer.getFullName() : ticket.getGuestName();
+                    if ((guestName == null || guestName.isBlank()) && invoice != null) {
+                        guestName = invoice.getGuestName();
+                    }
+                    String roomName = room != null ? room.getName() : ticket.getRoomName();
+                    if ((roomName == null || roomName.isBlank()) && booking == null) {
+                        roomName = "Khách vãng lai";
+                    }
                     int quantity = ticket.getQuantity() != null ? ticket.getQuantity() : 1;
                     double unitPrice = ticket.getPrice() != null
                             ? ticket.getPrice()
@@ -1543,10 +1822,15 @@ public class MobileApiController {
                             ? ticket.getRequestGroupId()
                             : "LEGACY-" + ticket.getId());
                     item.put("orderedAt", ticket.getOrderedAt());
-                    item.put("invoiceId", invoice != null ? invoice.getId() : null);
-                    item.put("guestName", customer != null ? customer.getFullName()
-                            : invoice != null ? invoice.getGuestName() : null);
-                    item.put("roomName", room != null ? room.getName() : null);
+                    item.put("invoiceId", ticket.getInvoiceId() != null
+                            ? ticket.getInvoiceId() : invoice != null ? invoice.getId() : null);
+                    item.put("guestName", guestName);
+                    item.put("phone", ticket.getPhone() != null
+                            ? ticket.getPhone() : invoice != null ? invoice.getPhone() : null);
+                    item.put("roomName", roomName);
+                    item.put("bookingSource", ticket.getBookingSource() != null
+                            ? ticket.getBookingSource()
+                            : booking != null ? booking.getBookingSource() : "WALK_IN");
                     return item;
                 }).collect(Collectors.toList());
         return ResponseEntity.ok(ApiResponse.success("Lấy danh sách yêu cầu dịch vụ thành công", tickets));

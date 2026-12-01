@@ -43,6 +43,7 @@ public class BookingController extends BaseController {
     private final com.votricuong.mayhotel.services.VNPayService vnPayService;
     private final com.votricuong.mayhotel.services.PromotionService promotionService;
     private final com.votricuong.mayhotel.services.DepositPaymentService depositPaymentService;
+    private final com.votricuong.mayhotel.services.BookingConfirmationService bookingConfirmationService;
 
     public BookingController(RoomRepository roomRepository, 
                              ServiceRepository serviceRepository, 
@@ -60,7 +61,8 @@ public class BookingController extends BaseController {
                              com.votricuong.mayhotel.services.BookingAvailabilityService bookingAvailabilityService,
                              com.votricuong.mayhotel.services.VNPayService vnPayService,
                              com.votricuong.mayhotel.services.PromotionService promotionService,
-                             com.votricuong.mayhotel.services.DepositPaymentService depositPaymentService) {
+                             com.votricuong.mayhotel.services.DepositPaymentService depositPaymentService,
+                             com.votricuong.mayhotel.services.BookingConfirmationService bookingConfirmationService) {
         this.roomRepository = roomRepository;
         this.serviceRepository = serviceRepository;
         this.bookingOrderRepository = bookingOrderRepository;
@@ -78,6 +80,7 @@ public class BookingController extends BaseController {
         this.vnPayService = vnPayService;
         this.promotionService = promotionService;
         this.depositPaymentService = depositPaymentService;
+        this.bookingConfirmationService = bookingConfirmationService;
     }
 
     // 1. SELECT SERVICES (Redirect to checkout with services)
@@ -668,6 +671,7 @@ public class BookingController extends BaseController {
             invoice.setLoyaltyFinalized(false);
             invoiceRepository.save(invoice);
             if (payAtHotel) {
+                bookingConfirmationService.sendForBooking(generatedMaHD);
                 noShowPredictionService.analyzeAndSave(generatedMaHD);
                 redirectAttributes.addFlashAttribute("success",
                         "Đặt phòng thành công. Quý khách thanh toán tại khách sạn khi nhận phòng.");
@@ -902,6 +906,7 @@ public class BookingController extends BaseController {
                     && !"CHATBOT".equalsIgnoreCase(order.getBookingSource())) {
                 return "redirect:/";
             }
+            bookingConfirmationService.sendForBooking(resolvedBookingId);
             model.addAttribute("order", order);
             model.addAttribute("maDatPhong", order.getId());
 

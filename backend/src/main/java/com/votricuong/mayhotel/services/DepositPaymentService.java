@@ -16,21 +16,25 @@ public class DepositPaymentService {
     private final BookingOrderRepository bookingOrderRepository;
     private final NoShowPredictionService noShowPredictionService;
     private final PromotionService promotionService;
+    private final BookingConfirmationService bookingConfirmationService;
 
     public DepositPaymentService(InvoiceRepository invoiceRepository,
                                  BookingOrderRepository bookingOrderRepository,
                                  NoShowPredictionService noShowPredictionService,
-                                 PromotionService promotionService) {
+                                 PromotionService promotionService,
+                                 BookingConfirmationService bookingConfirmationService) {
         this.invoiceRepository = invoiceRepository;
         this.bookingOrderRepository = bookingOrderRepository;
         this.noShowPredictionService = noShowPredictionService;
         this.promotionService = promotionService;
+        this.bookingConfirmationService = bookingConfirmationService;
     }
 
     public synchronized boolean confirmDeposit(Invoice invoice, String transactionId, long paidAmount,
                                                String bankCode, String responseCode, String note) {
         Invoice current = invoiceRepository.findById(invoice.getId()).orElse(invoice);
         if (OnlineBookingPolicy.DEPOSIT_PAID.equalsIgnoreCase(current.getDepositStatus())) {
+            bookingConfirmationService.sendForBooking(current.getBookingId());
             return false;
         }
         long required = OnlineBookingPolicy.payableDeposit(current);
@@ -62,6 +66,7 @@ public class DepositPaymentService {
                 promotionService.markPrivatePromotionUsed(current.getPromoId(), order.getCustomerId(),
                         order.getId(), current.getId());
                 noShowPredictionService.analyzeAndSave(order.getId());
+                bookingConfirmationService.sendForBooking(order.getId());
             }
         }
         return true;

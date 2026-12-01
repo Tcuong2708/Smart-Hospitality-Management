@@ -622,6 +622,66 @@ class HotelApiProvider {
     }
   }
 
+  Future<List<Map<String, dynamic>>> getServiceStaffEligibleBookings() async {
+    try {
+      final response = await _dio.get(
+        "/api/v1/mobile/service-staff/eligible-bookings",
+      );
+      final payload = Map<String, dynamic>.from(response.data as Map);
+      if (payload['success'] != true || payload['data'] is! List) {
+        throw HotelApiException(
+          payload['message']?.toString() ?? "Không thể tải khách đang lưu trú.",
+        );
+      }
+      return (payload['data'] as List)
+          .whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList();
+    } on DioException catch (error) {
+      _handleError("Lỗi tải khách đang lưu trú cho quầy dịch vụ", error);
+      throw HotelApiException(
+        _extractApiMessage(error, "Không thể tải khách đang lưu trú."),
+      );
+    } catch (error) {
+      _handleError("Lỗi tải khách đang lưu trú cho quầy dịch vụ", error);
+      rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>> createServiceStaffOrder({
+    int? bookingId,
+    String? guestName,
+    String? phone,
+    required List<Map<String, dynamic>> items,
+  }) async {
+    try {
+      final response = await _dio.post(
+        "/api/v1/mobile/service-staff/orders",
+        data: {
+          "bookingId": bookingId,
+          "guestName": guestName,
+          "phone": phone,
+          "items": items,
+        },
+      );
+      final payload = Map<String, dynamic>.from(response.data as Map);
+      if (payload['success'] != true || payload['data'] is! Map) {
+        throw HotelApiException(
+          payload['message']?.toString() ?? "Không thể tạo phiếu dịch vụ.",
+        );
+      }
+      return Map<String, dynamic>.from(payload['data'] as Map);
+    } on DioException catch (error) {
+      _handleError("Lỗi tạo phiếu dịch vụ tại quầy", error);
+      throw HotelApiException(
+        _extractApiMessage(error, "Không thể tạo phiếu dịch vụ."),
+      );
+    } catch (error) {
+      _handleError("Lỗi tạo phiếu dịch vụ tại quầy", error);
+      rethrow;
+    }
+  }
+
   Future<bool> sendOTP(String email) async {
     try {
       final response = await _dio.post(
