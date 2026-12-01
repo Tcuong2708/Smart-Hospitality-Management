@@ -39,7 +39,23 @@ public class Invoice {
 
     @org.springframework.data.mongodb.core.mapping.Field("gross_amount")
     private Double grossAmount;
-    
+
+    /** Price snapshot. Legacy invoices keep these fields null and retain their old total. */
+    @org.springframework.data.mongodb.core.mapping.Field("subtotal")
+    private Double subtotal;
+
+    @org.springframework.data.mongodb.core.mapping.Field("discount_amount")
+    private Double discountAmount;
+
+    @org.springframework.data.mongodb.core.mapping.Field("taxable_amount")
+    private Double taxableAmount;
+
+    @org.springframework.data.mongodb.core.mapping.Field("tax_rate")
+    private Double taxRate;
+
+    @org.springframework.data.mongodb.core.mapping.Field("tax_amount")
+    private Double taxAmount;
+
     @org.springframework.data.mongodb.core.mapping.Field("created_at")
     private Date createdAt;
     
@@ -67,6 +83,9 @@ public class Invoice {
     private Boolean isPaid;
     private Double surcharge;
 
+    @org.springframework.data.mongodb.core.mapping.Field("surcharge_note")
+    private String surchargeNote;
+
     @org.springframework.data.mongodb.core.mapping.Field("deposit_rate")
     private Double depositRate;
 
@@ -87,6 +106,10 @@ public class Invoice {
 
     @org.springframework.data.mongodb.core.mapping.Field("deposit_status")
     private String depositStatus;
+
+    /** PENDING, DEPOSITED hoặc PAID; lưu riêng để giao diện nhận biết giai đoạn thanh toán. */
+    @org.springframework.data.mongodb.core.mapping.Field("payment_stage")
+    private String paymentStage;
 
     @org.springframework.data.mongodb.core.mapping.Field("points_to_redeem")
     private Integer pointsToRedeem;

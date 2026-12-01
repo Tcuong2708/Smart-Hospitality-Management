@@ -10,6 +10,7 @@ import 'package:may_hotel_app/services/room_search_cache.dart';
 import '../../auth/views/login_screen.dart';
 import '../widgets/room_card.dart';
 import 'booking_screen.dart';
+import '../../notifications/views/notifications_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({Key? key}) : super(key: key);
@@ -267,12 +268,19 @@ class _HomeScreenState extends State<HomeScreen> {
                         const SizedBox(height: 10),
                         _buildHeader(context, textColor, surfaceColor),
                         const SizedBox(height: 25),
-                        Text(
-                          "May Hotel",
-                          style: TextStyle(
-                            fontSize: 28,
-                            fontWeight: FontWeight.bold,
-                            color: textColor,
+                        Image.asset(
+                          'assets/images/logo_web.png',
+                          width: 165,
+                          height: 55,
+                          fit: BoxFit.contain,
+                          alignment: Alignment.centerLeft,
+                          errorBuilder: (_, _, _) => Text(
+                            'May Hotel',
+                            style: TextStyle(
+                              fontSize: 28,
+                              fontWeight: FontWeight.bold,
+                              color: textColor,
+                            ),
                           ),
                         ),
                         const SizedBox(height: 15),
@@ -577,7 +585,12 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
         IconButton(
-          onPressed: () {},
+          onPressed: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const NotificationsScreen()),
+            );
+          },
           icon: Icon(
             Icons.notifications_none_outlined,
             size: 28,

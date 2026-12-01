@@ -3,22 +3,30 @@ package com.votricuong.mayhotel.controllers;
 import com.votricuong.mayhotel.documents.User;
 import com.votricuong.mayhotel.services.AuthService;
 import jakarta.servlet.http.HttpSession;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.Cookie;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import org.springframework.web.util.UriUtils;
+import org.springframework.http.ResponseEntity;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 
 @Controller
 @RequestMapping("/account")
 public class AuthController extends BaseController {
 
     private final AuthService authService;
+    private final com.votricuong.mayhotel.services.WebRememberMeService rememberMeService;
 
-    public AuthController(AuthService authService) {
+    public AuthController(AuthService authService,
+                          com.votricuong.mayhotel.services.WebRememberMeService rememberMeService) {
         this.authService = authService;
+        this.rememberMeService = rememberMeService;
     }
 
     /**
@@ -52,7 +60,10 @@ public class AuthController extends BaseController {
     @PostMapping("/login")
     public String handleLogin(@RequestParam("username") String username,
                               @RequestParam("password") String password,
+                              @RequestParam(value = "rememberMe", defaultValue = "false") boolean rememberMe,
                               HttpSession session,
+                              HttpServletRequest request,
+                              HttpServletResponse response,
                               RedirectAttributes redirectAttributes) {
         try {
             User user = authService.processLogin(username, password);
@@ -62,9 +73,19 @@ public class AuthController extends BaseController {
             }
             
             session.setAttribute("user", user); // Lưu phiên làm việc
+            Cookie rememberedCookie = findRememberCookie(request);
+            if (rememberMe) {
+                String token = rememberMeService.issue(user.getId());
+                rememberMeService.writeCookie(response, token, request.isSecure());
+            } else {
+                if (rememberedCookie != null) rememberMeService.revoke(rememberedCookie.getValue());
+                rememberMeService.clearCookie(response, request.isSecure());
+            }
 
             if (user.getRoleId() != null) {
-                if (user.getRoleId() == 1L) {
+                if (user.getRoleId() == 8L) {
+                    return "redirect:/admin/roles";
+                } else if (user.getRoleId() == 1L) {
                     return "redirect:/admin/users";
                 } else if (user.getRoleId() == 2L) {
                     return "redirect:/manager/rooms";
@@ -202,32 +223,41 @@ public class AuthController extends BaseController {
     }
 
     /**
-     * Hàm xử lý Đăng nhập bằng Google Firebase.
-     * Được Frontend (Ajax) gọi sau khi lấy được Token từ SDK Google.
+     * Xử lý đăng nhập Google OpenID Connect dùng chung Web và Mobile.
+     * Frontend gửi Google ID token để backend kiểm tra chữ ký, audience và email xác minh.
      */
     @PostMapping("/google-login")
     @ResponseBody // Trả về JSON cho Ajax xử lý thay vì điều hướng trang
-    public String handleGoogleLogin(@RequestParam("idToken") String idToken, HttpSession session) {
+    public ResponseEntity<Map<String, Object>> handleGoogleLogin(@RequestParam("idToken") String idToken,
+                                                                  HttpSession session) {
         try {
             User user = authService.verifyGoogleToken(idToken);
             session.setAttribute("user", user); // Lưu phiên làm việc
             
+            String redirect = "/";
             if (user.getRoleId() != null) {
-                if (user.getRoleId() == 1L) {
-                    return "{\"success\": true, \"redirect\": \"/admin/users\"}";
+                if (user.getRoleId() == 8L) {
+                    redirect = "/admin/roles";
+                } else if (user.getRoleId() == 1L) {
+                    redirect = "/admin/users";
                 } else if (user.getRoleId() == 2L) {
-                    return "{\"success\": true, \"redirect\": \"/manager/rooms\"}";
+                    redirect = "/manager/rooms";
                 } else if (user.getRoleId() == 3L) {
-                    return "{\"success\": true, \"redirect\": \"/receptionist/room-map\"}";
+                    redirect = "/receptionist/room-map";
                 } else if (user.getRoleId() == 4L || user.getRoleId() == 6L) {
-                    return "{\"success\": false, \"message\": \"Tài khoản này chỉ được phép đăng nhập trên Mobile\"}";
+                    session.invalidate();
+                    return ResponseEntity.status(403).body(Map.of(
+                            "success", false,
+                            "message", "Tài khoản này chỉ được phép đăng nhập trên Mobile"));
                 } else if (user.getRoleId() == 7L) {
-                    return "{\"success\": true, \"redirect\": \"/admin/statistical\"}";
+                    redirect = "/admin/statistical";
                 }
             }
-            return "{\"success\": true, \"redirect\": \"/\"}";
+            return ResponseEntity.ok(Map.of("success", true, "redirect", redirect));
         } catch (Exception e) {
-            return "{\"success\": false, \"message\": \"" + e.getMessage() + "\"}";
+            return ResponseEntity.badRequest().body(Map.of(
+                    "success", false,
+                    "message", e.getMessage() == null ? "Đăng nhập Google thất bại" : e.getMessage()));
         }
     }
     
@@ -235,7 +265,8 @@ public class AuthController extends BaseController {
      * Hàm xử lý đăng xuất.
      */
     @GetMapping("/logout")
-    public String handleLogout(HttpSession session) {
+    public String handleLogout(HttpSession session, HttpServletRequest request, HttpServletResponse response) {
+        revokeRememberCookie(request, response);
         session.invalidate();
         return "redirect:/";
     }
@@ -245,8 +276,26 @@ public class AuthController extends BaseController {
      * Giữ GET để tương thích các menu cũ, đồng thời hỗ trợ POST cho layout mới.
      */
     @PostMapping("/logout")
-    public String handleLogoutPost(HttpSession session) {
+    public String handleLogoutPost(HttpSession session, HttpServletRequest request, HttpServletResponse response) {
+        revokeRememberCookie(request, response);
         session.invalidate();
         return "redirect:/";
+    }
+
+    private Cookie findRememberCookie(HttpServletRequest request) {
+        Cookie[] cookies = request.getCookies();
+        if (cookies == null) return null;
+        for (Cookie cookie : cookies) {
+            if (com.votricuong.mayhotel.services.WebRememberMeService.COOKIE_NAME.equals(cookie.getName())) {
+                return cookie;
+            }
+        }
+        return null;
+    }
+
+    private void revokeRememberCookie(HttpServletRequest request, HttpServletResponse response) {
+        Cookie cookie = findRememberCookie(request);
+        if (cookie != null) rememberMeService.revoke(cookie.getValue());
+        rememberMeService.clearCookie(response, request.isSecure());
     }
 }

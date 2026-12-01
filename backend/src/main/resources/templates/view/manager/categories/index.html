@@ -6,6 +6,39 @@
     <th:block th:fragment="extra_css">
         <!-- SheetJS để xuất Excel -->
         <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+        <style>
+            #categoryTable {
+                table-layout: fixed;
+                width: 100%;
+                min-width: 0;
+            }
+            #categoryTable th {
+                vertical-align: middle;
+                font-size: 11px;
+                line-height: 1.35;
+                padding-left: 8px;
+                padding-right: 8px;
+            }
+            #categoryTable td {
+                vertical-align: middle;
+                font-size: 13px;
+                line-height: 1.35;
+                padding-top: 14px;
+                padding-bottom: 14px;
+                padding-left: 8px;
+                padding-right: 8px;
+            }
+            #categoryTable th { white-space: nowrap; }
+            #categoryTable .category-name { font-size: 13px !important; line-height: 1.35 !important; }
+            #categoryTable .adm-actions { justify-content: center; flex-wrap: nowrap; gap: 6px; }
+            #categoryTable .adm-action {
+                width: 36px;
+                min-width: 36px;
+                height: 36px;
+                border-radius: 9px;
+            }
+            #categoryTable .category-image-cell { text-align: center; }
+        </style>
     </th:block>
 </head>
 
@@ -89,16 +122,16 @@
             </div>
 
             <div class="adm-table-wrap">
-                <table class="adm-table">
+                <table class="adm-table" id="categoryTable">
                     <thead>
                         <tr>
-                            <th class="col-center" style="width:80px;">Mã số</th>
-                            <th class="col-center" style="width:110px;">Hình ảnh</th>
+                            <th class="col-center" style="width:64px;">Mã số</th>
+                            <th class="col-center" style="width:96px;">Hình ảnh</th>
                             <th>Tên loại phòng</th>
-                            <th class="col-center" style="width:120px;">Sức chứa</th>
-                            <th class="col-center" style="width:110px;">Tổng phòng</th>
-                            <th class="col-center" style="width:130px;">Phòng trống</th>
-                            <th class="col-center" style="width:150px;">Thao tác</th>
+                            <th class="col-center" style="width:106px;">Sức chứa</th>
+                            <th class="col-center category-total-column">Tổng phòng</th>
+                            <th class="col-center category-available-column">Phòng trống</th>
+                            <th class="col-center" style="width:128px;">Thao tác</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -114,6 +147,7 @@
 
                         <tr th:each="c : ${categories}" class="category-row" th:attr="data-id=${c.id},
                                      data-name=${c.name},
+                                     data-description=${c.description},
                                      data-image=${c.imageUrl},
                                      data-max=${c.maxOccupancy},
                                      data-total=${c.totalRoomsCount},
@@ -121,18 +155,18 @@
 
                             <td class="cell-id text-center" th:text="${c.id}">1</td>
 
-                            <td class="col-center">
-                                <img th:if="${not #strings.isEmpty(c.imageUrl)}"
-                                    th:src="${c.imageUrl.startsWith('http') ? c.imageUrl : '/images/' + c.imageUrl}"
+                            <td class="col-center category-image-cell">
+                                <img loading="lazy" decoding="async" th:if="${not #strings.isEmpty(c.imageUrl)}"
+                                    th:src="${@cloudinaryUrlUtil.thumbnail(c.imageUrl.startsWith('http') ? c.imageUrl : '/images/' + c.imageUrl, 192, 124)}"
                                     alt=""
-                                    style="width:80px;height:52px;object-fit:cover;border-radius:8px;border:1px solid var(--border);"
+                                    style="width:76px;height:52px;object-fit:cover;border-radius:8px;border:1px solid var(--border);"
                                     onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex';">
                                 <span th:if="${not #strings.isEmpty(c.imageUrl)}"
-                                    style="display:none;width:80px;height:52px;border-radius:8px;background:var(--bg);color:var(--muted);align-items:center;justify-content:center;font-size:22px;">
+                                    style="display:none;width:76px;height:52px;border-radius:8px;background:var(--bg);color:var(--muted);align-items:center;justify-content:center;font-size:22px;">
                                     <i class="bi bi-image"></i>
                                 </span>
                                 <span th:if="${#strings.isEmpty(c.imageUrl)}"
-                                    style="display:inline-flex;width:80px;height:52px;border-radius:8px;background:var(--bg);color:var(--muted);align-items:center;justify-content:center;font-size:22px;">
+                                    style="display:inline-flex;width:76px;height:52px;border-radius:8px;background:var(--bg);color:var(--muted);align-items:center;justify-content:center;font-size:22px;">
                                     <i class="bi bi-image"></i>
                                 </span>
                             </td>
@@ -150,12 +184,12 @@
                                 </span>
                             </td>
 
-                            <td class="col-center">
+                            <td class="col-center category-total-column">
                                 <strong style="font-size:15px;color:var(--navy);"
                                     th:text="${c.totalRoomsCount}">0</strong>
                             </td>
 
-                            <td class="col-center">
+                            <td class="col-center category-available-column">
                                 <span class="adm-badge adm-badge-success">
                                     <span class="dot"></span>
                                     <span th:text="${c.availableRoomsCount} + ' trống'">0 trống</span>
@@ -222,6 +256,10 @@
                             <span class="adm-view-fact-label">Phòng trống hiện tại</span>
                             <span class="adm-view-fact-value" id="view-available" style="color:var(--green);">—</span>
                         </div>
+                        <div class="adm-view-fact" style="grid-column:1/-1;">
+                            <span class="adm-view-fact-label">Mô tả chi tiết</span>
+                            <span class="adm-view-fact-value" id="view-description">—</span>
+                        </div>
                     </div>
                 </div>
 
@@ -255,6 +293,12 @@
                         <div class="adm-field" style="margin-bottom:16px;">
                             <label>Số người tối đa</label>
                             <input type="number" name="maxOccupancy" id="edit-max" min="1" value="2">
+                        </div>
+
+                        <div class="adm-field" style="margin-bottom:16px;">
+                            <label>Mô tả chi tiết</label>
+                            <textarea name="description" id="edit-description" rows="4" maxlength="2000"
+                                placeholder="Mô tả không gian, tiện nghi và điểm nổi bật của loại phòng"></textarea>
                         </div>
 
                         <div class="adm-field">
@@ -307,6 +351,12 @@
                         <div class="adm-field" style="margin-bottom:16px;">
                             <label>Số người tối đa</label>
                             <input type="number" name="maxOccupancy" min="1" value="2">
+                        </div>
+
+                        <div class="adm-field" style="margin-bottom:16px;">
+                            <label>Mô tả chi tiết</label>
+                            <textarea name="description" rows="4" maxlength="2000"
+                                placeholder="Mô tả không gian, tiện nghi và điểm nổi bật của loại phòng"></textarea>
                         </div>
 
                         <div class="adm-field">
@@ -426,6 +476,7 @@
                             get('view-max').textContent = (d.max || '—') + ' người';
                             get('view-total').textContent = d.total || '0';
                             get('view-available').textContent = (d.available || '0') + ' trống';
+                            get('view-description').textContent = d.description || 'Chưa cập nhật';
 
                             var img = get('view-image');
                             var imgWrap = get('view-image-wrap');
@@ -444,6 +495,7 @@
                             get('edit-id').value = d.id || '';
                             get('edit-name').value = d.name || '';
                             get('edit-max').value = d.max || 2;
+                            get('edit-description').value = d.description || '';
 
                             var fileInput = get('cate-image-file-edit');
                             if (fileInput) fileInput.value = '';

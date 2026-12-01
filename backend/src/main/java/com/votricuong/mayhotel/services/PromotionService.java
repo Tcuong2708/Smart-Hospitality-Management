@@ -1,7 +1,11 @@
 package com.votricuong.mayhotel.services;
 
 import com.votricuong.mayhotel.documents.Promotion;
+import com.votricuong.mayhotel.documents.Customer;
+import com.votricuong.mayhotel.documents.CustomerPromotion;
 import com.votricuong.mayhotel.repositories.PromotionRepository;
+import com.votricuong.mayhotel.repositories.CustomerPromotionRepository;
+import com.votricuong.mayhotel.repositories.CustomerRepository;
 import com.votricuong.mayhotel.repositories.InvoiceRepository;
 import com.votricuong.mayhotel.documents.Invoice;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -22,21 +26,34 @@ public class PromotionService {
     private final MongoTemplate mongoTemplate;
     private final SequenceGeneratorService sequenceGeneratorService;
     private final InvoiceRepository invoiceRepository;
+    private final CustomerPromotionRepository customerPromotionRepository;
+    private final CustomerRepository customerRepository;
+    private final NotificationService notificationService;
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final String CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    private static final ZoneId HOTEL_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
 
     public PromotionService(PromotionRepository promotionRepository, MongoTemplate mongoTemplate,
                             SequenceGeneratorService sequenceGeneratorService,
-                            InvoiceRepository invoiceRepository) {
+                            InvoiceRepository invoiceRepository,
+                            CustomerPromotionRepository customerPromotionRepository,
+                            CustomerRepository customerRepository,
+                            NotificationService notificationService) {
         this.promotionRepository = promotionRepository;
         this.mongoTemplate = mongoTemplate;
         this.sequenceGeneratorService = sequenceGeneratorService;
         this.invoiceRepository = invoiceRepository;
+        this.customerPromotionRepository = customerPromotionRepository;
+        this.customerRepository = customerRepository;
+        this.notificationService = notificationService;
     }
 
     public List<Promotion> search(String query, String type, String status) {
         String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        Date now = new Date();
         return promotionRepository.findAll().stream()
+                // Trả trạng thái đúng ngay ở lần tải trang, không phải chờ lịch nền chạy.
+                .peek(p -> p.setStatus(effectiveStatus(p, now)))
                 .filter(p -> q.isEmpty()
                         || contains(p.getName(), q)
                         || contains(p.getCode(), q)
@@ -48,7 +65,18 @@ public class PromotionService {
                 .toList();
     }
 
+    /** Chương trình công khai đang hiệu lực, dùng cho banner và giá bán đại trà. */
+    public List<Promotion> activePublicPromotions() {
+        return search(null, null, "ACTIVE").stream()
+                .filter(p -> p.getVisibility() == null || p.getVisibility().isBlank()
+                        || "PUBLIC".equalsIgnoreCase(p.getVisibility()))
+                .toList();
+    }
+
     public Promotion save(Promotion promotion) {
+        Promotion persisted = promotion.getId() == null
+                ? null
+                : promotionRepository.findById(promotion.getId()).orElse(null);
         if (promotion.getName() != null) {
             promotion.setName(promotion.getName().trim());
         }
@@ -58,16 +86,20 @@ public class PromotionService {
             promotion.setCode(promotion.getCode().trim().toUpperCase(Locale.ROOT));
         }
         validate(promotion);
-        boolean duplicateName = promotion.getId() == null
+        boolean nameChanged = persisted == null || persisted.getName() == null
+                || !persisted.getName().equalsIgnoreCase(promotion.getName());
+        boolean duplicateName = nameChanged && (promotion.getId() == null
                 ? promotionRepository.existsByNameIgnoreCase(promotion.getName())
-                : promotionRepository.existsByNameIgnoreCaseAndIdNot(promotion.getName(), promotion.getId());
+                : promotionRepository.existsByNameIgnoreCaseAndIdNot(promotion.getName(), promotion.getId()));
         if (duplicateName) {
             throw new IllegalArgumentException("Tên chương trình khuyến mãi đã tồn tại.");
         }
         if (promotion.getCode() != null && !promotion.getCode().isBlank()) {
-            boolean duplicateCode = promotion.getId() == null
+            boolean codeChanged = persisted == null || persisted.getCode() == null
+                    || !persisted.getCode().equalsIgnoreCase(promotion.getCode());
+            boolean duplicateCode = codeChanged && (promotion.getId() == null
                     ? promotionRepository.existsByCodeIgnoreCase(promotion.getCode())
-                    : promotionRepository.existsByCodeIgnoreCaseAndIdNot(promotion.getCode(), promotion.getId());
+                    : promotionRepository.existsByCodeIgnoreCaseAndIdNot(promotion.getCode(), promotion.getId()));
             if (duplicateCode) {
                 throw new IllegalArgumentException("Mã khuyến mãi đã tồn tại.");
             }
@@ -92,6 +124,13 @@ public class PromotionService {
                 && promotion.getMaxUsesPerCustomer() == null) {
             promotion.setMaxUsesPerCustomer(1);
         }
+        if (promotion.getVisibility() == null || promotion.getVisibility().isBlank()) {
+            promotion.setVisibility("PUBLIC");
+        } else {
+            promotion.setVisibility(promotion.getVisibility().trim().toUpperCase(Locale.ROOT));
+        }
+        if (promotion.getAssignedCount() == null) promotion.setAssignedCount(0);
+        promotion.setStatus(effectiveStatus(promotion));
         return promotionRepository.save(promotion);
     }
 
@@ -116,6 +155,14 @@ public class PromotionService {
         promotionRepository.save(promotion);
     }
 
+    /** Xóa cứng chương trình và các phiếu quà tặng đã phát hành từ chương trình đó. */
+    public void deleteHard(Long id) {
+        Promotion promotion = promotionRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy khuyến mãi."));
+        customerPromotionRepository.deleteByPromotionId(id);
+        promotionRepository.delete(promotion);
+    }
+
     public Optional<Promotion> findByCode(String code) {
         if (code == null || code.isBlank()) return Optional.empty();
         return promotionRepository.findByCodeIgnoreCase(code.trim());
@@ -125,11 +172,74 @@ public class PromotionService {
         return id == null ? Optional.empty() : promotionRepository.findById(id);
     }
 
+    public int sendToCustomers(Long promotionId, List<Long> customerIds) {
+        Promotion promotion = promotionRepository.findById(promotionId)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy khuyến mãi."));
+        if (!"PRIVATE".equalsIgnoreCase(promotion.getVisibility())) {
+            throw new IllegalArgumentException("Chỉ khuyến mãi riêng tư mới có thể gửi cho khách hàng.");
+        }
+        if (promotion.getCode() == null || promotion.getCode().isBlank()) {
+            throw new IllegalArgumentException("Khuyến mãi riêng tư phải có mã.");
+        }
+        int sent = 0;
+        for (Long customerId : new LinkedHashSet<>(customerIds)) {
+            if (customerId == null
+                    || customerPromotionRepository.existsByPromotionIdAndCustomerId(promotionId, customerId)) {
+                continue;
+            }
+            Customer customer = customerRepository.findById(customerId).orElse(null);
+            if (customer == null) continue;
+            customerPromotionRepository.save(CustomerPromotion.builder()
+                    .id(sequenceGeneratorService.generateSequence("gift_voucher_sequence"))
+                    .customerId(customerId).promotionId(promotionId).promotionCode(promotion.getCode())
+                    .status("UNUSED").assignedAt(new Date()).build());
+            notificationService.create(customerId, customer.getUserId(), "PROMOTION_GIFTED",
+                    "Bạn nhận được ưu đãi mới",
+                    "Mã " + promotion.getCode() + " — " + promotion.getName()
+                            + ". Hạn dùng đến " + formatDate(promotion.getEndDate()) + ".",
+                    "bi-gift-fill", "/customer/vouchers");
+            sent++;
+        }
+        promotion.setAssignedCount((int) customerPromotionRepository.countByPromotionId(promotionId));
+        promotionRepository.save(promotion);
+        return sent;
+    }
+
+    public boolean canCustomerUse(Long promotionId, Long customerId) {
+        return promotionId != null && customerId != null
+                && customerPromotionRepository.existsByPromotionIdAndCustomerIdAndStatus(
+                        promotionId, customerId, "UNUSED");
+    }
+
+    public void markPrivatePromotionUsed(Long promotionId, Long customerId,
+                                         Long bookingId, Long invoiceId) {
+        if (promotionId == null || customerId == null) return;
+        promotionRepository.findById(promotionId)
+                .filter(item -> "PRIVATE".equalsIgnoreCase(item.getVisibility()))
+                .ifPresent(item -> customerPromotionRepository
+                        .findByPromotionIdAndCustomerId(promotionId, customerId)
+                        .filter(link -> "UNUSED".equalsIgnoreCase(link.getStatus()))
+                        .ifPresent(link -> {
+                            link.setStatus("USED");
+                            link.setUsedAt(new Date());
+                            link.setUsedBookingId(bookingId);
+                            link.setUsedInvoiceId(invoiceId);
+                            customerPromotionRepository.save(link);
+                        }));
+    }
+
     public Quote bestQuote(double roomAmount, int roomCount, int guestCount, int nights,
                            Date bookingDate, Date stayDate, Long roomTypeId, String voucherCode) {
+        return bestQuote(roomAmount, roomCount, guestCount, nights, bookingDate, stayDate,
+                roomTypeId, voucherCode, null);
+    }
+
+    public Quote bestQuote(double roomAmount, int roomCount, int guestCount, int nights,
+                           Date bookingDate, Date stayDate, Long roomTypeId, String voucherCode,
+                           Long customerId) {
         List<Promotion> candidates = search(null, null, null).stream()
                 .filter(p -> isEligible(p, roomAmount, roomCount, guestCount, nights,
-                        bookingDate, stayDate, roomTypeId, voucherCode))
+                        bookingDate, stayDate, roomTypeId, voucherCode, customerId))
                 .toList();
         return candidates.stream()
                 .map(p -> new Quote(p, calculateDiscount(p, roomAmount, roomCount, nights),
@@ -174,7 +284,7 @@ public class PromotionService {
         }
     }
 
-    @Scheduled(fixedDelay = 300000)
+    @Scheduled(cron = "0 * * * * *", zone = "Asia/Ho_Chi_Minh")
     public void refreshStatuses() {
         Date now = new Date();
         for (Promotion promotion : promotionRepository.findAll()) {
@@ -188,7 +298,8 @@ public class PromotionService {
     }
 
     private boolean isEligible(Promotion p, double roomAmount, int roomCount, int guests, int nights,
-                               Date bookingDate, Date stayDate, Long roomTypeId, String voucherCode) {
+                               Date bookingDate, Date stayDate, Long roomTypeId, String voucherCode,
+                               Long customerId) {
         if (!"ACTIVE".equalsIgnoreCase(effectiveStatus(p))
                 || (p.getMaxUses() != null && number(p.getUsedCount(), 0) >= p.getMaxUses())
                 || (p.getMinimumOrderAmount() != null && roomAmount < p.getMinimumOrderAmount())
@@ -204,7 +315,12 @@ public class PromotionService {
             if (p.getCode() == null || !voucherCode.trim().equalsIgnoreCase(p.getCode().trim())) {
                 return false;
             }
+            if ("PRIVATE".equalsIgnoreCase(p.getVisibility()) && !canCustomerUse(p.getId(), customerId)) {
+                return false;
+            }
         } else if ("VOUCHER".equalsIgnoreCase(normalizedType(p))) {
+            return false;
+        } else if ("PRIVATE".equalsIgnoreCase(p.getVisibility())) {
             return false;
         }
         if (p.getAdvanceDays() != null && bookingDate != null && stayDate != null
@@ -252,15 +368,19 @@ public class PromotionService {
     }
 
     private String effectiveStatus(Promotion p, Date now) {
+        // Tạm ngưng và bản nháp là quyết định thủ công, lịch không tự kích hoạt lại.
         if (p.getStatus() != null && "DISABLED".equalsIgnoreCase(p.getStatus())) return "DISABLED";
+        if (p.getStatus() != null && "DRAFT".equalsIgnoreCase(p.getStatus())) return "DRAFT";
         java.time.LocalDate today = toLocalDate(now);
         if (p.getStartDate() != null && today.isBefore(toLocalDate(p.getStartDate()))) return "SCHEDULED";
         if (p.getEndDate() != null && today.isAfter(toLocalDate(p.getEndDate()))) return "EXPIRED";
-        return p.getStatus() == null || p.getStatus().isBlank() ? "ACTIVE" : p.getStatus();
+        // Trong khoảng ngày áp dụng, trạng thái lịch luôn là đang diễn ra, kể cả trước đó
+        // bản ghi đã mang SCHEDULED hoặc EXPIRED vì quản lý vừa sửa lại thời gian.
+        return "ACTIVE";
     }
 
     private java.time.LocalDate toLocalDate(Date date) {
-        return date.toInstant().atZone(ZoneId.systemDefault()).toLocalDate();
+        return date.toInstant().atZone(HOTEL_ZONE).toLocalDate();
     }
 
     private String normalizedType(Promotion p) {
@@ -273,6 +393,12 @@ public class PromotionService {
 
     private double number(Object value, double fallback) {
         return value instanceof Number n ? n.doubleValue() : fallback;
+    }
+
+    private String formatDate(Date date) {
+        if (date == null) return "không giới hạn";
+        return java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")
+                .format(date.toInstant().atZone(HOTEL_ZONE).toLocalDate());
     }
 
     private void validate(Promotion p) {

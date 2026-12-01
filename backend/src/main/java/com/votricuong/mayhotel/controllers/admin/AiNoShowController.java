@@ -5,9 +5,11 @@ import com.votricuong.mayhotel.documents.BookingOrder;
 import com.votricuong.mayhotel.documents.User;
 import com.votricuong.mayhotel.documents.Customer;
 import com.votricuong.mayhotel.documents.RiskAlert;
+import com.votricuong.mayhotel.documents.Invoice;
 import com.votricuong.mayhotel.repositories.BookingOrderRepository;
 import com.votricuong.mayhotel.repositories.CustomerRepository;
 import com.votricuong.mayhotel.repositories.RiskAlertRepository;
+import com.votricuong.mayhotel.repositories.InvoiceRepository;
 import com.votricuong.mayhotel.services.NoShowPredictionService;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,9 +42,12 @@ public class AiNoShowController extends BaseController {
     @Autowired
     private NoShowPredictionService noShowPredictionService;
 
+    @Autowired
+    private InvoiceRepository invoiceRepository;
+
     @GetMapping("/ai-no-show")
     public String index(Model model) {
-        setPageTitle(model, "Trợ lý AI - Rủi ro No-show");
+        setPageTitle(model, "Trợ lý AI - Rủi ro khách không đến");
 
         List<BookingOrder> activeBookings = bookingOrderRepository.findAll();
         List<Map<String, Object>> displayList = new ArrayList<>();
@@ -51,8 +56,13 @@ public class AiNoShowController extends BaseController {
             if (isPendingCheckIn(order.getStatus())) {
                 Map<String, Object> map = new HashMap<>();
                 map.put("order", order);
+                map.put("statusLabel", statusLabel(order.getStatus()));
                 RiskAlert alert = riskAlertRepository.findFirstByBookingId(order.getId()).orElse(null);
                 map.put("riskAlert", alert);
+                PaymentSummary payment = paymentSummary(order.getId());
+                map.put("paymentLabel", payment.label());
+                map.put("paymentAmount", payment.amount());
+                map.put("paymentClass", payment.cssClass());
                 
                 String customerName = "Khách vãng lai";
                 String customerPhone = "";
@@ -128,9 +138,23 @@ public class AiNoShowController extends BaseController {
         order.setLateArrivalReason(reason == null ? "" : reason.trim());
         order.setLateArrivalAt(new java.util.Date());
         order.setLateArrivalApprovedBy(staff == null ? null : staff.getId());
+        order.setAutoCancelTime(endOfCheckInDay(order.getExpectedIn()));
         bookingOrderRepository.save(order);
-        redirectAttributes.addFlashAttribute("success", "Đã ghi nhận khách báo nhận phòng trễ; hệ thống sẽ không tự hủy phiếu #" + bookingId);
+        redirectAttributes.addFlashAttribute("success", "Đã hủy lịch tự động lúc 14:00/18:00 cho phiếu #" + bookingId
+                + ". Đơn được giữ đến 23:59 ngày nhận phòng; nếu khách vẫn không đến, hệ thống sẽ tự động hủy.");
         return "redirect:/receptionist/ai-no-show";
+    }
+
+    private java.util.Date endOfCheckInDay(java.util.Date expectedIn) {
+        if (expectedIn == null) return null;
+        java.util.Calendar calendar = java.util.Calendar.getInstance(
+                java.util.TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
+        calendar.setTime(expectedIn);
+        calendar.set(java.util.Calendar.HOUR_OF_DAY, 23);
+        calendar.set(java.util.Calendar.MINUTE, 59);
+        calendar.set(java.util.Calendar.SECOND, 59);
+        calendar.set(java.util.Calendar.MILLISECOND, 999);
+        return calendar.getTime();
     }
 
     private boolean isPendingCheckIn(String status) {
@@ -140,4 +164,43 @@ public class AiNoShowController extends BaseController {
                 || "Đã xác nhận cọc".equals(status)
                 || "Reserved".equals(status);
     }
+
+    private String statusLabel(String status) {
+        if (status == null || status.isBlank()) return "Chưa cập nhật";
+        return switch (status) {
+            case "Pending" -> "Chờ xác nhận";
+            case "Reserved" -> "Đã giữ phòng";
+            case "Checked-in", "CheckedIn" -> "Đã nhận phòng";
+            case "Checked-out", "CheckedOut" -> "Đã trả phòng";
+            case "Cancelled" -> "Đã hủy";
+            default -> status;
+        };
+    }
+
+    private PaymentSummary paymentSummary(Long bookingId) {
+        if (bookingId == null) return new PaymentSummary("Chưa thanh toán", 0L, "adm-badge-neutral");
+        List<Invoice> invoices = invoiceRepository.findByBookingId(bookingId);
+        if (invoices == null || invoices.isEmpty()) {
+            return new PaymentSummary("Chưa thanh toán", 0L, "adm-badge-neutral");
+        }
+
+        boolean fullyPaid = invoices.stream().anyMatch(invoice -> Boolean.TRUE.equals(invoice.getIsPaid())
+                || "Paid".equalsIgnoreCase(invoice.getInvoiceStatus())
+                || "PAID".equalsIgnoreCase(invoice.getPaymentStage()));
+        long paidAmount = invoices.stream().mapToLong(invoice -> {
+            if (fullyPaid && invoice.getTotalAmount() != null) return Math.round(invoice.getTotalAmount());
+            return invoice.getDepositPaidAmount() == null ? 0L : invoice.getDepositPaidAmount();
+        }).sum();
+        if (fullyPaid) return new PaymentSummary("Đã thanh toán toàn bộ", paidAmount, "adm-badge-success");
+
+        boolean deposited = invoices.stream().anyMatch(invoice ->
+                (invoice.getDepositPaidAmount() != null && invoice.getDepositPaidAmount() > 0)
+                        || "PAID".equalsIgnoreCase(invoice.getDepositStatus())
+                        || "DEPOSITED".equalsIgnoreCase(invoice.getPaymentStage())
+                        || "Deposit Paid".equalsIgnoreCase(invoice.getInvoiceStatus()));
+        if (deposited) return new PaymentSummary("Đã thanh toán tiền cọc", paidAmount, "adm-badge-warning");
+        return new PaymentSummary("Chưa thanh toán", 0L, "adm-badge-neutral");
+    }
+
+    private record PaymentSummary(String label, long amount, String cssClass) {}
 }

@@ -1,16 +1,16 @@
 package com.votricuong.mayhotel.services;
 
-import com.google.firebase.auth.FirebaseAuth;
-import com.google.firebase.auth.FirebaseToken;
-import com.google.auth.oauth2.GoogleCredentials;
-import com.google.firebase.FirebaseApp;
-import com.google.firebase.FirebaseOptions;
+import com.google.api.client.googleapis.auth.oauth2.GoogleIdToken;
+import com.google.api.client.googleapis.auth.oauth2.GoogleIdTokenVerifier;
+import com.google.api.client.googleapis.javanet.GoogleNetHttpTransport;
+import com.google.api.client.json.gson.GsonFactory;
 import com.votricuong.mayhotel.documents.OtpCode;
 import com.votricuong.mayhotel.documents.User;
 import com.votricuong.mayhotel.enums.Role;
 import com.votricuong.mayhotel.repositories.OtpCodeRepository;
 import com.votricuong.mayhotel.repositories.UserRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Value;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -18,25 +18,41 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.Date;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 
 @Service
 public class AuthService {
 
     private static final SecureRandom OTP_RANDOM = new SecureRandom();
+    private static final long OTP_VALIDITY_MILLIS = 300_000L;
 
     private final UserRepository userRepository;
     private final OtpCodeRepository otpCodeRepository;
     private final EmailService emailService;
     private final SequenceGeneratorService sequenceGeneratorService;
     private final com.votricuong.mayhotel.repositories.CustomerRepository customerRepository;
+    private final String googleClientId;
+    private final List<String> googleAudiences;
 
-    public AuthService(UserRepository userRepository, OtpCodeRepository otpCodeRepository, EmailService emailService, SequenceGeneratorService sequenceGeneratorService, com.votricuong.mayhotel.repositories.CustomerRepository customerRepository) {
+    public AuthService(UserRepository userRepository, OtpCodeRepository otpCodeRepository, EmailService emailService,
+                       SequenceGeneratorService sequenceGeneratorService,
+                       com.votricuong.mayhotel.repositories.CustomerRepository customerRepository,
+                       @Value("${google.oauth.client-id:}") String googleClientId,
+                       @Value("${google.oauth.audiences:}") String configuredAudiences) {
         this.userRepository = userRepository;
         this.otpCodeRepository = otpCodeRepository;
         this.emailService = emailService;
         this.sequenceGeneratorService = sequenceGeneratorService;
         this.customerRepository = customerRepository;
+        this.googleClientId = googleClientId == null ? "" : googleClientId.trim();
+        String audiences = configuredAudiences == null ? "" : configuredAudiences.trim();
+        this.googleAudiences = Arrays.stream((audiences.isBlank() ? this.googleClientId : audiences).split(","))
+                .map(String::trim)
+                .filter(value -> !value.isBlank())
+                .distinct()
+                .toList();
     }
 
     /**
@@ -75,12 +91,18 @@ public class AuthService {
         // Tạo và lưu mã OTP
         String otp = generateOtpCode();
         
+        Date now = new Date();
+        otpCodeRepository.deleteByIdentifierAndVerifiedAtIsNull(newUser.getEmail());
         OtpCode otpCode = OtpCode.builder()
                 .identifier(newUser.getEmail())
                 .code(otp)
                 .pendingUser(newUser)
                 .pendingCustomer(newCustomer)
-                .createdAt(new Date())
+                .createdAt(now)
+                .expiresAt(new Date(now.getTime() + OTP_VALIDITY_MILLIS))
+                .purpose("REGISTER")
+                .status("PENDING")
+                .source("WEB")
                 .build();
         otpCodeRepository.save(otpCode);
 
@@ -94,7 +116,7 @@ public class AuthService {
     public User verifyIdentity(String email, String otpCode) throws Exception {
         Optional<OtpCode> optionalOtp = otpCodeRepository.findByIdentifierAndCode(email, otpCode);
         
-        if (optionalOtp.isEmpty()) {
+        if (optionalOtp.isEmpty() || isOtpExpired(optionalOtp.get())) {
             throw new Exception("Mã OTP không hợp lệ hoặc đã hết hạn.");
         }
 
@@ -111,14 +133,14 @@ public class AuthService {
 
         User savedUser = userRepository.save(pendingUser);
         
+        com.votricuong.mayhotel.documents.Customer savedCustomer = null;
         if (pendingCustomer != null) {
             pendingCustomer.setId(sequenceGeneratorService.generateSequence("customers_sequence"));
             pendingCustomer.setUserId(savedUser.getId());
-            customerRepository.save(pendingCustomer);
+            savedCustomer = customerRepository.save(pendingCustomer);
         }
-        
-        // Xóa mã OTP sau khi dùng
-        otpCodeRepository.delete(validOtp);
+
+        completeRegistrationAudit(validOtp, savedUser, savedCustomer, "WEB");
         
         return savedUser;
     }
@@ -136,14 +158,19 @@ public class AuthService {
         }
 
         String otp = generateOtpCode();
+        Date now = new Date();
         OtpCode resetCode = OtpCode.builder()
                 .identifier(identifier)
                 .code(otp)
                 .pendingUser(user)
                 .pendingCustomer(null)
-                .createdAt(new Date())
+                .createdAt(now)
+                .expiresAt(new Date(now.getTime() + OTP_VALIDITY_MILLIS))
+                .purpose("PASSWORD_RESET")
+                .status("PENDING")
+                .source("WEB")
                 .build();
-        otpCodeRepository.findByIdentifier(identifier).ifPresent(otpCodeRepository::delete);
+        otpCodeRepository.deleteByIdentifierAndVerifiedAtIsNull(identifier);
         otpCodeRepository.save(resetCode);
         try {
             emailService.sendOtpEmail(user.getEmail(), otp);
@@ -176,6 +203,56 @@ public class AuthService {
         user.setPassword(hashPassword(validatedPassword));
         userRepository.save(user);
         otpCodeRepository.delete(validOtp);
+    }
+
+    /** Lưu đối soát đăng ký nhưng loại bỏ OTP thật và mật khẩu. */
+    public void completeRegistrationAudit(OtpCode otpRecord, User savedUser,
+                                          com.votricuong.mayhotel.documents.Customer savedCustomer,
+                                          String source) {
+        if (otpRecord == null || savedUser == null) return;
+        Date now = new Date();
+        User safeUser = User.builder()
+                .id(savedUser.getId())
+                .username(savedUser.getUsername())
+                .email(savedUser.getEmail())
+                .phone(savedUser.getPhone())
+                .fullName(savedUser.getFullName())
+                .address(savedUser.getAddress())
+                .nationality(savedUser.getNationality())
+                .gender(savedUser.getGender())
+                .status(savedUser.getStatus())
+                .roleId(savedUser.getRoleId())
+                .build();
+        com.votricuong.mayhotel.documents.Customer safeCustomer = savedCustomer == null ? null
+                : com.votricuong.mayhotel.documents.Customer.builder()
+                .id(savedCustomer.getId())
+                .userId(savedCustomer.getUserId())
+                .fullName(savedCustomer.getFullName())
+                .phone(savedCustomer.getPhone())
+                .email(savedCustomer.getEmail())
+                .address(savedCustomer.getAddress())
+                .nationality(savedCustomer.getNationality())
+                .build();
+
+        otpRecord.setCode("******");
+        otpRecord.setPendingUser(safeUser);
+        otpRecord.setPendingCustomer(safeCustomer);
+        otpRecord.setVerifiedAt(otpRecord.getVerifiedAt() == null ? now : otpRecord.getVerifiedAt());
+        otpRecord.setCompletedAt(now);
+        otpRecord.setExpiresAt(null);
+        otpRecord.setPurpose("REGISTER");
+        otpRecord.setStatus("COMPLETED");
+        otpRecord.setUserId(savedUser.getId());
+        otpRecord.setCustomerId(savedCustomer == null ? null : savedCustomer.getId());
+        otpRecord.setSource(source == null || source.isBlank() ? "WEB" : source);
+        otpCodeRepository.save(otpRecord);
+    }
+
+    private boolean isOtpExpired(OtpCode otpCode) {
+        if (otpCode == null || otpCode.getCreatedAt() == null) return true;
+        Date expiresAt = otpCode.getExpiresAt();
+        return expiresAt != null ? expiresAt.before(new Date())
+                : otpCode.getCreatedAt().before(new Date(System.currentTimeMillis() - OTP_VALIDITY_MILLIS));
     }
 
     /**
@@ -211,28 +288,44 @@ public class AuthService {
         return userOpt.get();
     }
 
-    /**
-     * Hàm xác thực Token của Google Firebase.
-     * [NOTE]: Cần điền Firebase Key (google-services.json) thì code Firebase mới hoạt động thực tế.
-     */
+    /** Xác thực Google OpenID Connect ID token dùng chung cho Web và Mobile. */
     public User verifyGoogleToken(String idToken) throws Exception {
         try {
-            initializeFirebaseIfNeeded();
-            // Xác thực token bằng Firebase Admin SDK
-            FirebaseToken decodedToken = FirebaseAuth.getInstance().verifyIdToken(idToken);
-            String email = decodedToken.getEmail();
-            String name = decodedToken.getName();
+            if (googleAudiences.isEmpty()) {
+                throw new IllegalStateException("Google OAuth chưa được cấu hình");
+            }
+            GoogleIdTokenVerifier verifier = new GoogleIdTokenVerifier.Builder(
+                    GoogleNetHttpTransport.newTrustedTransport(), GsonFactory.getDefaultInstance())
+                    .setAudience(googleAudiences)
+                    .build();
+            GoogleIdToken googleToken = verifier.verify(idToken);
+            if (googleToken == null) {
+                throw new IllegalArgumentException("Google ID token không hợp lệ hoặc đã hết hạn");
+            }
+            GoogleIdToken.Payload payload = googleToken.getPayload();
+            String email = payload.getEmail();
+            String name = (String) payload.get("name");
+            if (email == null || email.isBlank() || !Boolean.TRUE.equals(payload.getEmailVerified())) {
+                throw new IllegalArgumentException("Tài khoản Google chưa xác minh email");
+            }
 
             // Kiểm tra email đã có trong hệ thống chưa
             Optional<User> existingUser = userRepository.findFirstByEmail(email);
             if (existingUser.isPresent()) {
-                return existingUser.get(); // Trả về user nếu đã tồn tại
+                User user = existingUser.get();
+                String status = user.getStatus();
+                if (status != null && !("Hoạt động".equalsIgnoreCase(status)
+                        || "Active".equalsIgnoreCase(status))) {
+                    throw new IllegalArgumentException("Tài khoản đã bị khóa");
+                }
+                return user;
             } else {
                 // Tự động tạo tài khoản mới nếu chưa có
                 User newUser = new User();
                 newUser.setId(sequenceGeneratorService.generateSequence("users_sequence"));
                 newUser.setEmail(email);
                 newUser.setUsername(email);
+                newUser.setFullName(name == null || name.isBlank() ? email : name);
                 newUser.setRoleId(5L);
                 newUser.setStatus("Hoạt động");
                 
@@ -255,11 +348,4 @@ public class AuthService {
         }
     }
 
-    private synchronized void initializeFirebaseIfNeeded() throws Exception {
-        if (!FirebaseApp.getApps().isEmpty()) return;
-        FirebaseOptions options = FirebaseOptions.builder()
-                .setCredentials(GoogleCredentials.getApplicationDefault())
-                .build();
-        FirebaseApp.initializeApp(options);
-    }
 }

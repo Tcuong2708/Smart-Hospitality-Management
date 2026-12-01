@@ -11,6 +11,7 @@ import com.votricuong.mayhotel.repositories.RoomRepository;
 import com.votricuong.mayhotel.repositories.RoomTypeRepository;
 import com.votricuong.mayhotel.services.BookingAvailabilityService;
 import com.votricuong.mayhotel.services.LoyaltyService;
+import com.votricuong.mayhotel.services.OnlineBookingPolicy;
 import lombok.Builder;
 import lombok.Data;
 import org.springframework.stereotype.Controller;
@@ -21,6 +22,8 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import java.text.SimpleDateFormat;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Date;
@@ -193,13 +196,20 @@ public class ReceptionistController extends BaseController {
     @GetMapping("/room-map")
     public String roomMapView(@RequestParam(value = "date", required = false)
                               @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate requestedDate,
+                              @RequestParam(value = "time", required = false)
+                              @DateTimeFormat(pattern = "HH:mm") LocalTime requestedTime,
                               Model model) {
         setPageTitle(model, "Sơ đồ phòng trực quan");
 
         LocalDate today = LocalDate.now(HOTEL_ZONE);
+        LocalTime now = LocalTime.now(HOTEL_ZONE).withSecond(0).withNano(0);
         LocalDate selectedDate = requestedDate == null ? today : requestedDate;
+        LocalTime selectedTime = requestedTime == null
+                ? (selectedDate.equals(today) ? now : LocalTime.NOON)
+                : requestedTime.withSecond(0).withNano(0);
+        LocalDateTime selectedAt = LocalDateTime.of(selectedDate, selectedTime);
         Map<Long, BookingAvailabilityService.RoomTimelineStatus> roomUsage =
-                bookingAvailabilityService.findRoomUsageOn(selectedDate);
+                bookingAvailabilityService.findRoomUsageAt(selectedAt);
 
         Map<Long, RoomType> typeMapFull = roomTypeRepository.findAll().stream()
                 .collect(Collectors.toMap(RoomType::getId, t -> t));
@@ -254,7 +264,10 @@ public class ReceptionistController extends BaseController {
 
         model.addAttribute("rooms", roomMap);
         model.addAttribute("selectedDate", selectedDate);
+        model.addAttribute("selectedTime", selectedTime);
         model.addAttribute("selectedDateDisplay", selectedDate.format(DateTimeFormatter.ofPattern("dd-MM-yyyy")));
+        model.addAttribute("selectedTimeDisplay", selectedTime.format(DateTimeFormatter.ofPattern("HH:mm")));
+        model.addAttribute("selectedAtDisplay", selectedAt.format(DateTimeFormatter.ofPattern("HH:mm 'ngày' dd-MM-yyyy")));
         model.addAttribute("today", today);
         model.addAttribute("isToday", selectedDate.equals(today));
 
@@ -416,13 +429,7 @@ public class ReceptionistController extends BaseController {
             return false;
         }
 
-        String invoiceStatus = invoice.getInvoiceStatus() == null ? ""
-                : invoice.getInvoiceStatus().trim().toLowerCase(java.util.Locale.ROOT);
-        boolean confirmedInvoice = Set.of("reserved", "paid", "deposit paid")
-                .contains(invoiceStatus)
-                || "PAID".equalsIgnoreCase(invoice.getDepositStatus())
-                || java.util.Optional.ofNullable(invoice.getDepositPaidAmount()).orElse(0L) > 0L;
-        if (!confirmedInvoice) return false;
+        if (!OnlineBookingPolicy.isConfirmedForCheckIn(invoice)) return false;
 
         LocalDate today = LocalDate.now(HOTEL_ZONE);
         LocalDate arrival = order.getExpectedIn().toInstant().atZone(HOTEL_ZONE).toLocalDate();
@@ -458,6 +465,8 @@ public class ReceptionistController extends BaseController {
     @PostMapping("/checkout-room/execute")
     public String executeCheckOut(@RequestParam("maHD") Long maHD,
                                   @RequestParam("phuThu") Double phuThu,
+                                  @RequestParam(value = "loaiPhuThu", required = false) String loaiPhuThu,
+                                  @RequestParam(value = "ghiChuPhuThu", required = false) String ghiChuPhuThu,
                                   RedirectAttributes redirectAttributes) {
         try {
             Invoice invoice = invoiceRepository.findById(maHD)
@@ -465,8 +474,16 @@ public class ReceptionistController extends BaseController {
 
             Double currentTotal = invoice.getTotalAmount() != null ? invoice.getTotalAmount() : 0.0;
             if (phuThu == null) phuThu = 0.0;
+            if (phuThu < 0) {
+                throw new IllegalArgumentException("Phụ thu không được nhỏ hơn 0.");
+            }
+            String surchargeNote = java.util.stream.Stream.of(loaiPhuThu, ghiChuPhuThu)
+                    .filter(value -> value != null && !value.isBlank())
+                    .map(String::trim)
+                    .collect(Collectors.joining(" — "));
             
             invoice.setSurcharge(phuThu);
+            invoice.setSurchargeNote(surchargeNote.isBlank() ? null : surchargeNote);
             invoice.setTotalAmount(currentTotal + phuThu);
             invoice.setInvoiceStatus("Completed");
             invoice.setIsPaid(true);

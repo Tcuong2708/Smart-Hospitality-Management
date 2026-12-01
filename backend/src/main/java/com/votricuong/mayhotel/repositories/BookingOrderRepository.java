@@ -10,4 +10,5 @@ import java.util.List;
 public interface BookingOrderRepository extends MongoRepository<BookingOrder, Long> {
     boolean existsByCustomerId(Long customerId);
     List<BookingOrder> findByCustomerIdOrderByBookingDateDesc(Long customerId);
+    List<BookingOrder> findByCustomerIdInOrderByBookingDateDesc(List<Long> customerIds);
 }

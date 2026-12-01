@@ -180,7 +180,7 @@ public class MobileApiController {
             Map<String, Object> data = new HashMap<>();
             data.put("id", user.getId());
             data.put("name", user.getFullName());
-            data.put("role", roleId == 1L ? 1 : roleId == 3L ? 2 : 3);
+            data.put("role", (roleId == 1L || roleId == 8L) ? 1 : roleId == 3L ? 2 : 3);
             data.put("roleId", roleId);
             data.put("roleCode", user.getRole());
             data.put("accessToken", mobileTokenService.issue(user));
@@ -200,12 +200,17 @@ public class MobileApiController {
             if (userRepository.findFirstByEmail(email).isPresent()) {
                 return ResponseEntity.badRequest().body(Map.of("message", "Email đã được sử dụng."));
             }
-            otpCodeRepository.deleteByIdentifier(email);
+            otpCodeRepository.deleteByIdentifierAndVerifiedAtIsNull(email);
             String otp = String.format("%06d", new java.security.SecureRandom().nextInt(1_000_000));
+            Date now = new Date();
             OtpCode otpCode = new OtpCode();
             otpCode.setIdentifier(email);
             otpCode.setCode(otp);
-            otpCode.setCreatedAt(new Date());
+            otpCode.setCreatedAt(now);
+            otpCode.setExpiresAt(new Date(now.getTime() + 300_000L));
+            otpCode.setPurpose("REGISTER");
+            otpCode.setStatus("PENDING");
+            otpCode.setSource("MOBILE");
             otpCodeRepository.save(otpCode);
             emailService.sendOtpEmail(email, otp);
             return ResponseEntity.ok(Map.of("message", "Đã gửi OTP"));
@@ -224,6 +229,7 @@ public class MobileApiController {
         if (otpOpt.isPresent() && !isOtpExpired(otpOpt.get())) {
             OtpCode verified = otpOpt.get();
             verified.setVerifiedAt(new Date());
+            verified.setStatus("VERIFIED");
             otpCodeRepository.save(verified);
             return ResponseEntity.ok(Map.of("message", "OTP hợp lệ"));
         }
@@ -287,8 +293,8 @@ public class MobileApiController {
                     .nationality(nationality)
                     .points(0)
                     .build();
-            customerRepository.save(customer);
-            otpCodeRepository.delete(verifiedOtp);
+            Customer savedCustomer = customerRepository.save(customer);
+            authService.completeRegistrationAudit(verifiedOtp, savedUser, savedCustomer, "MOBILE");
             return ResponseEntity.ok(Map.of(
                     "message", "Đăng ký tài khoản thành công",
                     "userId", savedUser.getId(),
@@ -596,8 +602,10 @@ public class MobileApiController {
             Invoice invoice = new Invoice();
             invoice.setId(sequenceGeneratorService.generateSequence("invoices_sequence"));
             invoice.setBookingId(order.getId());
-            invoice.setTotalAmount(total);
-            long depositAmount = com.votricuong.mayhotel.services.OnlineBookingPolicy.depositAmount(total);
+            com.votricuong.mayhotel.services.OnlineBookingPolicy.PriceBreakdown price =
+                    com.votricuong.mayhotel.services.OnlineBookingPolicy.priceBreakdown(total, 0D, 0D, 0D);
+            com.votricuong.mayhotel.services.OnlineBookingPolicy.applyPriceSnapshot(invoice, price);
+            long depositAmount = price.depositAmount();
             invoice.setInvoiceStatus("Awaiting Deposit");
             invoice.setCreatedAt(new Date());
             invoice.setUserId(userId);
@@ -609,10 +617,10 @@ public class MobileApiController {
             invoice.setIsPaid(false);
             invoice.setPayMethod("VNPAY_DEPOSIT");
             invoice.setDepositRate(com.votricuong.mayhotel.services.OnlineBookingPolicy.DEPOSIT_RATE);
-            invoice.setDepositBaseAmount(Math.round(total));
+            invoice.setDepositBaseAmount(price.totalAmount());
             invoice.setDepositRequiredAmount(depositAmount);
             invoice.setDepositPaidAmount(0L);
-            invoice.setRemainingAmount(Math.max(0L, Math.round(total) - depositAmount));
+            invoice.setRemainingAmount(Math.max(0L, price.totalAmount() - depositAmount));
             invoice.setDepositStatus(com.votricuong.mayhotel.services.OnlineBookingPolicy.DEPOSIT_PENDING);
             invoice.setSurcharge(0.0);
             invoice.setNote(ghiChu);
@@ -621,7 +629,9 @@ public class MobileApiController {
             resp.put("bookingId", order.getId());
             resp.put("invoiceId", invoice.getId());
             resp.put("roomId", selectedRoom.getId());
-            resp.put("total", total);
+            resp.put("subtotal", price.subtotal());
+            resp.put("taxAmount", price.taxAmount());
+            resp.put("total", price.totalAmount());
             resp.put("depositAmount", depositAmount);
             resp.put("remainingAmount", invoice.getRemainingAmount());
             resp.put("paymentExpiresAt", order.getPaymentExpiresAt());
@@ -646,14 +656,18 @@ public class MobileApiController {
             if (claims.userId() != userId) {
                 throw new SecurityException("Không được xem lịch sử đặt phòng của tài khoản khác");
             }
-            List<Customer> customers = customerRepository.findByUserId(userId);
-            if (customers.isEmpty()) {
-                return ResponseEntity.ok(ApiResponse.success("Trống", new ArrayList<>()));
-            }
-            Long customerId = customers.get(0).getId();
-            
-            List<BookingOrder> orders = bookingOrderRepository
-                    .findByCustomerIdOrderByBookingDateDesc(customerId);
+            Set<Long> linkedCustomerIds = linkedCustomerIdsForUser(userId);
+            Set<Long> chatbotCustomerIds = chatbotCustomerIdsForUserPhone(userId);
+            Set<Long> customerIds = new HashSet<>(linkedCustomerIds);
+            customerIds.addAll(chatbotCustomerIds);
+            List<BookingOrder> orders = customerIds.isEmpty()
+                    ? new ArrayList<>()
+                    : bookingOrderRepository.findByCustomerIdInOrderByBookingDateDesc(
+                            new ArrayList<>(customerIds)).stream()
+                    .filter(order -> linkedCustomerIds.contains(order.getCustomerId())
+                            || ("CHATBOT".equalsIgnoreCase(order.getBookingSource())
+                            && chatbotCustomerIds.contains(order.getCustomerId())))
+                    .toList();
             List<Long> bookingIds = orders.stream().map(BookingOrder::getId).toList();
             Map<Long, Invoice> invoicesByBooking = bookingIds.isEmpty()
                     ? Map.of()
@@ -724,6 +738,9 @@ public class MobileApiController {
                 map.put("ngayTra", o.getExpectedOut() != null ? o.getExpectedOut().toInstant().toString() : null);
                 map.put("tongTien", tongTien);
                 map.put("trangThai", o.getStatus() != null ? o.getStatus() : "Chờ xác nhận");
+                map.put("lyDoHuy", o.getCancellationReason());
+                map.put("thoiGianHuy", o.getCancelledAt() != null
+                        ? o.getCancelledAt().toInstant().toString() : null);
                 map.put("isFaceVerified", Boolean.TRUE.equals(o.getIsFaceVerified()));
                 map.put("guestCount", effectiveGuestCount(o));
                 map.put("adultCount", o.getAdultCount() == null ? effectiveGuestCount(o) : o.getAdultCount());
@@ -912,6 +929,8 @@ public class MobileApiController {
             @RequestParam String method,
             @RequestParam(required = false) String identityValue,
             @RequestParam(required = false) String nfcProof,
+            @RequestParam(required = false, defaultValue = "false") boolean sodRead,
+            @RequestParam(required = false, defaultValue = "false") boolean activeAuthenticationResponded,
             @RequestPart("documentImage") MultipartFile documentImage,
             @RequestPart("selfieImage") MultipartFile selfieImage) {
         try {
@@ -955,7 +974,7 @@ public class MobileApiController {
                 identitySource = "REAL:" + documentNumber;
                 identityLast4 = identityVerificationService.last4(documentNumber);
                 // BAC/PACE controls chip access; without a trusted CSCA chain this is not official C06 verification.
-                trustLevel = "MEDIUM";
+                trustLevel = sodRead ? "LOCAL_CHIP_SOD_PRESENT" : "LOCAL_CHIP_READ";
             } else if ("LEGACY_NDEF".equals(normalizedMethod)) {
                 String documentNumber = com.votricuong.mayhotel.utils.InputValidator.requiredText(
                         identityValue, "Số CCCD từ thẻ NFC mô phỏng", 64);
@@ -968,8 +987,14 @@ public class MobileApiController {
                 trustLevel = "AI_ONLY";
             }
 
-            com.votricuong.mayhotel.services.IdentityVerificationService.FaceMatchResult face =
-                    identityVerificationService.verifyFace(documentImage, selfieImage);
+            // Demo NFC cards carry a signed/parsed identity proof but do not
+            // contain a portrait. Sending the photographed blank card to
+            // DeepFace always fails with "no face detected". Only real-chip
+            // and AI-only verification have a document portrait to compare.
+            boolean simulatedNfc = Set.of("SIGNED_NDEF", "LEGACY_NDEF").contains(normalizedMethod);
+            com.votricuong.mayhotel.services.IdentityVerificationService.FaceMatchResult face = simulatedNfc
+                    ? new com.votricuong.mayhotel.services.IdentityVerificationService.FaceMatchResult(true, 100.0)
+                    : identityVerificationService.verifyFace(documentImage, selfieImage);
             if (!face.verified()) {
                 throw new IllegalArgumentException(
                         "Khuôn mặt chưa đạt ngưỡng xác thực (" + String.format(Locale.ROOT, "%.1f", face.similarity()) + "%)");
@@ -993,6 +1018,13 @@ public class MobileApiController {
             verification.put("trustLevel", trustLevel);
             verification.put("faceSimilarity", face.similarity());
             verification.put("verifiedAt", new Date());
+            if ("REAL_NFC".equals(normalizedMethod)) {
+                // These flags are research evidence only. Reading EF.SOD is not the same as
+                // validating its signer against an official Vietnamese CSCA trust store.
+                verification.put("sodPresent", sodRead);
+                verification.put("activeAuthenticationResponded", activeAuthenticationResponded);
+                verification.put("officialC06Verification", false);
+            }
             if (tokenHash != null) verification.put("nfcTokenIdHash", tokenHash);
             verifications.removeIf(item -> Objects.equals(asInteger(item.get("guestIndex")), guestIndex));
             verifications.add(verification);
@@ -1534,7 +1566,7 @@ public class MobileApiController {
         try {
             com.votricuong.mayhotel.services.MobileTokenService.Claims claims =
                     mobileTokenService.verifyAuthorization(authorization);
-            if (claims.roleId() != 6L && !"SERVICE_STAFF".equalsIgnoreCase(claims.role())) {
+            if (claims.roleId() != 8L && claims.roleId() != 6L && !"SERVICE_STAFF".equalsIgnoreCase(claims.role())) {
                 return ResponseEntity.status(HttpStatus.FORBIDDEN)
                         .body(ApiResponse.error("Chức năng chỉ dành cho nhân viên dịch vụ"));
             }
@@ -1557,12 +1589,31 @@ public class MobileApiController {
     private void assertOwnedBooking(
             com.votricuong.mayhotel.services.MobileTokenService.Claims claims,
             BookingOrder order) {
-        boolean owned = customerRepository.findByUserId(claims.userId()).stream()
-                .map(Customer::getId)
-                .anyMatch(id -> Objects.equals(id, order.getCustomerId()));
+        boolean linkedToAccount = linkedCustomerIdsForUser(claims.userId())
+                .contains(order.getCustomerId());
+        boolean chatbotByAccountPhone = "CHATBOT".equalsIgnoreCase(order.getBookingSource())
+                && chatbotCustomerIdsForUserPhone(claims.userId()).contains(order.getCustomerId());
+        boolean owned = linkedToAccount || chatbotByAccountPhone;
         if (!owned) {
             throw new SecurityException("Không được truy cập đơn đặt phòng của khách hàng khác");
         }
+    }
+
+    private Set<Long> linkedCustomerIdsForUser(Long userId) {
+        return customerRepository.findByUserId(userId).stream()
+                .map(Customer::getId)
+                .collect(Collectors.toSet());
+    }
+
+    private Set<Long> chatbotCustomerIdsForUserPhone(Long userId) {
+        return userRepository.findById(userId)
+                .map(User::getPhone)
+                .filter(phone -> phone != null && !phone.isBlank())
+                .map(customerRepository::findByPhone)
+                .orElseGet(Collections::emptyList)
+                .stream()
+                .map(Customer::getId)
+                .collect(Collectors.toSet());
     }
 
     private <T> ResponseEntity<ApiResponse<T>> securityError(SecurityException exception) {

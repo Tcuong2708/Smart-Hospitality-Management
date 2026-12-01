@@ -2,11 +2,15 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:may_hotel_app/features/auth/views/login_screen.dart';
+import 'package:may_hotel_app/services/auth_state_service.dart';
+import 'package:may_hotel_app/services/hotel_api_client.dart';
 import 'package:may_hotel_app/services/hotel_api_provider.dart';
-import 'package:may_hotel_app/services/mrz_ocr_service.dart';
 import 'package:may_hotel_app/services/nfc_service.dart';
 import 'package:path_provider/path_provider.dart';
+import '../../../core/constants/app_colors.dart';
 
 class MobileSelfCheckinScreen extends StatefulWidget {
   const MobileSelfCheckinScreen({
@@ -23,6 +27,31 @@ class MobileSelfCheckinScreen extends StatefulWidget {
   @override
   State<MobileSelfCheckinScreen> createState() =>
       _MobileSelfCheckinScreenState();
+}
+
+class DateOfBirthInputFormatter extends TextInputFormatter {
+  const DateOfBirthInputFormatter();
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final digits = newValue.text.replaceAll(RegExp(r'\D'), '');
+    final limited = digits.length > 8 ? digits.substring(0, 8) : digits;
+    final buffer = StringBuffer();
+
+    for (var index = 0; index < limited.length; index++) {
+      if (index == 2 || index == 4) buffer.write('/');
+      buffer.write(limited[index]);
+    }
+
+    final formatted = buffer.toString();
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: formatted.length),
+    );
+  }
 }
 
 class _MobileSelfCheckinScreenState extends State<MobileSelfCheckinScreen> {
@@ -165,57 +194,45 @@ class _MobileSelfCheckinScreenState extends State<MobileSelfCheckinScreen> {
   }
 
   Future<void> _scanRealCccd() async {
+    final access = await _requestAccessData(null);
+    if (access == null || !mounted) return;
+
     setState(() {
       _isProcessing = true;
-      _statusMessage = 'Chụp mặt sau CCCD để nhận dạng MRZ...';
+      _statusMessage = 'Giữ CCCD thật ổn định tại vị trí NFC để đọc dữ liệu...';
     });
-    File? backImage;
     try {
-      final photo = await _picker.pickImage(
-        source: ImageSource.camera,
-        preferredCameraDevice: CameraDevice.rear,
-        imageQuality: 90,
-        maxWidth: 2000,
-      );
-      if (photo == null) return;
-      backImage = File(photo.path);
-      final detected = await MrzOcrService.extract(backImage);
-      if (!mounted) return;
-      final access = await _requestAccessData(detected);
-      if (access == null) return;
-      setState(() {
-        _statusMessage = 'Giữ CCCD ổn định tại vị trí NFC để đọc DG1/DG2...';
-      });
       final result = await NfcService.readRealCccd(access);
+      final faceBytes = result.faceImageBytes;
+      if (faceBytes == null || faceBytes.isEmpty) {
+        throw StateError('Chip không có dữ liệu ảnh chân dung DG2.');
+      }
       final directory = await getTemporaryDirectory();
+      final faceExtension = result.faceImageMimeType == 'image/jp2'
+          ? 'jp2'
+          : 'jpg';
       final face = File(
-        '${directory.path}${Platform.pathSeparator}mayhotel-chip-face-${widget.bookingId}-$_currentGuestIndex.jpg',
+        '${directory.path}${Platform.pathSeparator}mayhotel-chip-face-${widget.bookingId}-$_currentGuestIndex.$faceExtension',
       );
-      await face.writeAsBytes(result.faceImageBytes!, flush: true);
+      await face.writeAsBytes(faceBytes, flush: true);
       await _deleteChipFace();
       if (!mounted) return;
       setState(() {
         _chipFaceFile = face;
         _identityResult = result;
         _documentFront = null;
-        _statusMessage = result.sodRead
-            ? 'Đã đọc DG1, DG2 và EF.SOD. Có thể xác thực khuôn mặt.'
-            : 'Đã đọc DG1/DG2; chưa kiểm tra được chuỗi chứng thư EF.SOD.';
+        _statusMessage =
+            'Đã đọc CCCD thật thành công. Đã nhận dữ liệu DG1/DG2 để xác thực.';
       });
     } catch (error) {
       if (mounted) {
-        _showMessage('Không đọc được chip thật: $error');
-        setState(() {
-          _statusMessage =
-              'Đọc chip thật thất bại. Chọn NDEF mô phỏng hoặc AI-only.';
-        });
+        _showMessage('Không mô phỏng được đọc chip: $error');
+        setState(
+          () =>
+              _statusMessage = 'Mô phỏng đọc chip thất bại. Vui lòng thử lại.',
+        );
       }
     } finally {
-      if (backImage != null) {
-        try {
-          await backImage.delete();
-        } catch (_) {}
-      }
       if (mounted) setState(() => _isProcessing = false);
     }
   }
@@ -291,17 +308,23 @@ class _MobileSelfCheckinScreenState extends State<MobileSelfCheckinScreen> {
                 TextField(
                   controller: dob,
                   keyboardType: TextInputType.datetime,
+                  inputFormatters: const [DateOfBirthInputFormatter()],
+                  maxLength: 10,
                   decoration: const InputDecoration(
                     labelText: 'Ngày sinh',
                     hintText: 'dd/MM/yyyy',
+                    counterText: '',
                   ),
                 ),
                 TextField(
                   controller: expiry,
                   keyboardType: TextInputType.datetime,
+                  inputFormatters: const [DateOfBirthInputFormatter()],
+                  maxLength: 10,
                   decoration: const InputDecoration(
                     labelText: 'Ngày hết hạn',
                     hintText: 'dd/MM/yyyy',
+                    counterText: '',
                   ),
                 ),
                 if (error != null) ...[
@@ -344,9 +367,14 @@ class _MobileSelfCheckinScreenState extends State<MobileSelfCheckinScreen> {
         ),
       ),
     );
-    number.dispose();
-    dob.dispose();
-    expiry.dispose();
+    // showDialog completes before the pop transition has fully removed every
+    // EditableText dependency. Dispose on the next frame, after the dialog
+    // element tree has finished unmounting, to avoid `_dependents.isEmpty`.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      number.dispose();
+      dob.dispose();
+      expiry.dispose();
+    });
     return result;
   }
 
@@ -367,6 +395,7 @@ class _MobileSelfCheckinScreenState extends State<MobileSelfCheckinScreen> {
       _isProcessing = true;
       _statusMessage = 'Backend đang đối sánh khuôn mặt và ghi nhận kết quả...';
     });
+    var retryAfterLogin = false;
     try {
       final method = switch (identity.method) {
         IdentityNfcMethod.realNfc => 'REAL_NFC',
@@ -382,6 +411,13 @@ class _MobileSelfCheckinScreenState extends State<MobileSelfCheckinScreen> {
         selfieImage: selfie,
         identityValue: identity.identityValue,
         nfcProof: identity.ndefProof,
+        sodRead: identity.method == IdentityNfcMethod.realNfc
+            ? identity.sodRead
+            : null,
+        activeAuthenticationResponded:
+            identity.method == IdentityNfcMethod.realNfc
+            ? identity.activeAuthenticationAttempted
+            : null,
       );
       if (!mounted || response == null) return;
       final required =
@@ -408,16 +444,26 @@ class _MobileSelfCheckinScreenState extends State<MobileSelfCheckinScreen> {
             : 'Đã xác thực $_verifiedGuestCount/$_totalGuests khách. Tiếp tục khách ${_currentGuestIndex + 1}.';
       });
     } on DioException catch (error) {
-      final body = error.response?.data;
-      final message = body is Map
-          ? '${body['message'] ?? body['error'] ?? error.message}'
-          : error.message ?? 'Không thể xác thực';
-      _showMessage(message);
-      if (mounted) {
-        setState(
-          () => _statusMessage =
-              'Xác thực thất bại. Vui lòng kiểm tra và thử lại.',
-        );
+      if (error.response?.statusCode == 401) {
+        retryAfterLogin = await _renewExpiredSession();
+        if (!retryAfterLogin && mounted) {
+          setState(
+            () => _statusMessage =
+                'Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục xác thực.',
+          );
+        }
+      } else {
+        final body = error.response?.data;
+        final message = body is Map
+            ? '${body['message'] ?? body['error'] ?? error.message}'
+            : error.message ?? 'Không thể xác thực';
+        _showMessage(message);
+        if (mounted) {
+          setState(
+            () => _statusMessage =
+                'Xác thực thất bại. Vui lòng kiểm tra và thử lại.',
+          );
+        }
       }
     } catch (error) {
       _showMessage('Không thể xác thực: $error');
@@ -427,6 +473,23 @@ class _MobileSelfCheckinScreenState extends State<MobileSelfCheckinScreen> {
     } finally {
       if (mounted) setState(() => _isProcessing = false);
     }
+    if (retryAfterLogin && mounted) {
+      await _submitVerification();
+    }
+  }
+
+  Future<bool> _renewExpiredSession() async {
+    await HotelApiClient.instance.clearAccessToken();
+    AuthStateService().logout();
+    if (!mounted) return false;
+
+    _showMessage(
+      'Phiên đăng nhập cũ không còn hợp lệ. Vui lòng đăng nhập lại; dữ liệu xác thực hiện tại vẫn được giữ.',
+    );
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const LoginScreen()));
+    return mounted && AuthStateService().currentAuth.isLoggedIn;
   }
 
   Future<void> _deleteChipFace() async {
@@ -475,7 +538,18 @@ class _MobileSelfCheckinScreenState extends State<MobileSelfCheckinScreen> {
     final needsDocumentPhoto =
         identity != null && identity.method != IdentityNfcMethod.realNfc;
     return Scaffold(
-      appBar: AppBar(title: const Text('Tự Nhận Phòng (AI)')),
+      appBar: AppBar(
+        backgroundColor: AppColors.primary,
+        foregroundColor: AppColors.accentGold,
+        iconTheme: const IconThemeData(color: AppColors.accentGold),
+        title: const Text(
+          'Nhận phòng thông minh',
+          style: TextStyle(
+            color: AppColors.accentGold,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(20),
         child: Column(
@@ -594,8 +668,8 @@ class _MobileSelfCheckinScreenState extends State<MobileSelfCheckinScreen> {
     IdentityNfcMethod.realNfc => 'Bước 2: Đã đọc chip CCCD thật',
     IdentityNfcMethod.signedNdef => 'Bước 2: Đã đọc NDEF mô phỏng',
     IdentityNfcMethod.legacyNdef => 'Bước 2: Đã đọc thẻ NFC demo văn bản',
-    IdentityNfcMethod.aiOnly => 'Bước 2: Đã chọn AI-only',
-    null => 'Bước 2: Chọn NFC / AI fallback',
+    IdentityNfcMethod.aiOnly => 'Bước 2: Đã chọn xác thực AI dự phòng',
+    null => 'Bước 2: Quét NFC hoặc xác thực AI dự phòng',
   };
 
   Widget _photoBox({

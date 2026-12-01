@@ -86,9 +86,15 @@ public class IdentityVerificationService {
     }
 
     public String imageFingerprint(MultipartFile image) {
+        if (image == null || image.isEmpty()) {
+            throw new IllegalArgumentException("Ảnh giấy tờ không được để trống");
+        }
         try {
             return fingerprint(Base64.getEncoder().encodeToString(
                     MessageDigest.getInstance("SHA-256").digest(image.getBytes())));
+        } catch (IllegalArgumentException | IllegalStateException exception) {
+            // Do not hide missing server configuration behind an image error.
+            throw exception;
         } catch (Exception exception) {
             throw new IllegalStateException("Không thể tạo dấu vân tay ảnh giấy tờ", exception);
         }
@@ -111,8 +117,17 @@ public class IdentityVerificationService {
             }
         };
         HttpHeaders partHeaders = new HttpHeaders();
-        MediaType type = file.getContentType() == null
-                ? MediaType.IMAGE_JPEG : MediaType.parseMediaType(file.getContentType());
+        MediaType type = MediaType.IMAGE_JPEG;
+        if (file.getContentType() != null) {
+            MediaType incomingType = MediaType.parseMediaType(file.getContentType());
+            // Several Android multipart clients send camera files as
+            // application/octet-stream. The bytes are still validated and
+            // decoded by the AI service, so forward them as JPEG instead of
+            // causing FastAPI's image content-type guard to reject the call.
+            if ("image".equalsIgnoreCase(incomingType.getType())) {
+                type = incomingType;
+            }
+        }
         partHeaders.setContentType(type);
         return new HttpEntity<>(resource, partHeaders);
     }

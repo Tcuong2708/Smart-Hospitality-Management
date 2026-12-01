@@ -32,8 +32,8 @@
                 <!-- Gallery -->
                 <div class="mh-room-gallery">
                     <div class="mh-room-gallery-main">
-                        <img loading="lazy"
-                            th:src="${!#strings.isEmpty(loaiPhong.imageUrl) ? (loaiPhong.imageUrl.startsWith('http') or loaiPhong.imageUrl.startsWith('/') ? loaiPhong.imageUrl : '/images/' + loaiPhong.imageUrl) : '/images/a1.jpg'}"
+                        <img loading="lazy" decoding="async"
+                            th:src="${@cloudinaryUrlUtil.card(!#strings.isEmpty(loaiPhong.imageUrl) ? (loaiPhong.imageUrl.startsWith('http') or loaiPhong.imageUrl.startsWith('/') ? loaiPhong.imageUrl : '/images/' + loaiPhong.imageUrl) : '/images/a1.jpg')}"
                             th:alt="${loaiPhong.name}">
                         <span class="mh-room-status-badge" th:if="${soPhongTrong > 0}">
                             <i class="fa-solid fa-circle-check"></i> Còn phòng
@@ -88,7 +88,9 @@
 
                         <div class="mh-tab-content active" data-mh-content="desc">
                             <p style="font-size:14.5px;color:#454f5e;line-height:1.85;"
-                                th:text="${loaiPhong.phongs != null and !loaiPhong.phongs.isEmpty() ? loaiPhong.phongs[0].detail : ''}">
+                                th:text="${loaiPhong.description != null and !loaiPhong.description.isBlank() ? loaiPhong.description :
+                                    (loaiPhong.phongs != null and !loaiPhong.phongs.isEmpty() and loaiPhong.phongs[0].detail != null and !loaiPhong.phongs[0].detail.isBlank() ? loaiPhong.phongs[0].detail :
+                                    'Phòng nghỉ tiện nghi, đầy đủ trang thiết bị, không gian ấm cúng mang đến trải nghiệm thoải mái cho quý khách.')}">
                                 Mô tả dài
                             </p>
                         </div>
@@ -110,6 +112,7 @@
                         <form class="mh-booking-box" th:action="@{/booking/checkout}" method="post" id="mhBookingForm">
 
                             <input type="hidden" name="maLoai" th:value="${loaiPhong.maLoai}">
+                            <input type="hidden" name="direction" th:value="${direction}">
 
                             <div class="mh-booking-box-head">
                                 <small>Giá chỉ từ</small>
@@ -137,35 +140,33 @@
                                     </div>
                                 </div>
 
-                                <div class="mh-form-group" style="margin-bottom:16px;">
-                                    <label>Người lớn (12+)</label>
-                                    <input type="number" name="adultCount" min="1" th:value="${adults}" required>
-                                </div>
+                                <!-- Tiêu chí lưu trú chỉ được nhập một lần tại trang tra cứu. -->
+                                <input type="hidden" name="adultCount" th:value="${adults}">
+                                <input type="hidden" name="childCount" th:value="${children}">
+                                <input type="hidden" name="infantCount" th:value="${infants}">
+                                <input type="hidden" name="ngayNhan" id="mhNgayNhan" th:value="${checkin}">
+                                <input type="hidden" name="ngayTra" id="mhNgayTra" th:value="${checkout}">
 
                                 <div class="mh-form-group" style="margin-bottom:16px;">
-                                    <label>Trẻ em (6–11 tuổi)</label>
-                                    <input type="number" name="childCount" min="0" th:value="${children}" required>
-                                </div>
-
-                                <div class="mh-form-group" style="margin-bottom:16px;">
-                                    <label>Em bé (0–5 tuổi)</label>
-                                    <input type="number" name="infantCount" min="0" th:value="${infants}" required>
-                                </div>
-
-                                <div class="mh-form-group" style="margin-bottom:16px;">
-                                    <label>Ngày nhận phòng</label>
-                                    <input type="date" name="ngayNhan" id="mhNgayNhan" th:value="${checkin}" required>
-                                </div>
-
-                                <div class="mh-form-group" style="margin-bottom:16px;">
-                                    <label>Ngày trả phòng</label>
-                                    <input type="date" name="ngayTra" id="mhNgayTra" th:value="${checkout}" required>
+                                    <label>Thông tin đã chọn</label>
+                                    <div class="mh-search-summary">
+                                        <div><strong>Nhận:</strong> <span th:text="${#temporals.format(T(java.time.LocalDate).parse(checkin), 'dd/MM/yyyy')}">--</span></div>
+                                        <div><strong>Trả:</strong> <span th:text="${#temporals.format(T(java.time.LocalDate).parse(checkout), 'dd/MM/yyyy')}">--</span></div>
+                                        <div><strong>Khách:</strong>
+                                            <span th:text="${adults + ' người lớn, ' + children + ' trẻ em, ' + infants + ' em bé'}">--</span>
+                                        </div>
+                                        <a th:href="@{/rooms(checkin=${checkin},checkout=${checkout},adults=${adults},children=${children},infants=${infants})}">Thay đổi tìm kiếm</a>
+                                    </div>
                                 </div>
 
                                 <div class="mh-price-breakdown">
                                     <div class="mh-price-row">
                                         <span>Tạm tính <span id="mhSoDem">1</span> đêm</span>
                                         <strong id="mhTienPhong">0 đ</strong>
+                                    </div>
+                                    <div class="mh-price-row">
+                                        <span>Thuế GTGT (10%)</span>
+                                        <strong id="mhTienThue">0 đ</strong>
                                     </div>
                                     <div class="mh-price-total">
                                         <span>Tổng cộng</span>
@@ -202,6 +203,7 @@
                 var inputNgayTra = document.getElementById('mhNgayTra');
                 var elSoDem = document.getElementById('mhSoDem');
                 var elTienPhong = document.getElementById('mhTienPhong');
+                var elTienThue = document.getElementById('mhTienThue');
                 var elTongCong = document.getElementById('mhTongCong');
 
                 function formatTien(n) {
@@ -222,9 +224,11 @@
                     inputSoLuong.value = soLuong;
 
                     var tienPhong = giaPhong * soLuong * soDem;
+                    var tienThue = Math.round(tienPhong * 0.10);
                     elSoDem.textContent = soDem;
                     elTienPhong.textContent = formatTien(tienPhong);
-                    elTongCong.textContent = formatTien(tienPhong);
+                    elTienThue.textContent = formatTien(tienThue);
+                    elTongCong.textContent = formatTien(tienPhong + tienThue);
                 }
 
                 document.querySelectorAll('[data-mh-qty]').forEach(function (btn) {

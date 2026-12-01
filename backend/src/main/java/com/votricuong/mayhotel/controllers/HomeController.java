@@ -1,6 +1,7 @@
 package com.votricuong.mayhotel.controllers;
 
 import java.io.Serializable;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
@@ -26,12 +27,12 @@ import com.votricuong.mayhotel.documents.RoomType;
 import com.votricuong.mayhotel.documents.User;
 import com.votricuong.mayhotel.repositories.BookingDetailRepository;
 import com.votricuong.mayhotel.repositories.CustomerRepository;
-import com.votricuong.mayhotel.repositories.PromotionRepository;
 import com.votricuong.mayhotel.repositories.ReviewRepository;
 import com.votricuong.mayhotel.repositories.RoomRepository;
 import com.votricuong.mayhotel.repositories.RoomTypeRepository;
 import com.votricuong.mayhotel.repositories.ServiceRepository;
 import com.votricuong.mayhotel.services.ReviewService;
+import com.votricuong.mayhotel.services.PromotionService;
 
 import jakarta.servlet.http.HttpSession;
 import lombok.Data;
@@ -39,13 +40,15 @@ import lombok.Data;
 @Controller
 public class HomeController extends BaseController {
 
+    public record DirectionOption(String value, String label) {}
+
     private final RoomRepository roomRepository;
     private final RoomTypeRepository roomTypeRepository;
     private final BookingDetailRepository bookingDetailRepository;
     private final ServiceRepository serviceRepository;
     private final ReviewRepository reviewRepository;
     private final CustomerRepository customerRepository;
-    private final PromotionRepository promotionRepository;
+    private final PromotionService promotionService;
     private final ReviewService reviewService;
 
     public HomeController(RoomRepository roomRepository,
@@ -54,7 +57,7 @@ public class HomeController extends BaseController {
             ServiceRepository serviceRepository,
             ReviewRepository reviewRepository,
             CustomerRepository customerRepository,
-            PromotionRepository promotionRepository,
+            PromotionService promotionService,
             ReviewService reviewService) {
         this.roomRepository = roomRepository;
         this.roomTypeRepository = roomTypeRepository;
@@ -62,7 +65,7 @@ public class HomeController extends BaseController {
         this.serviceRepository = serviceRepository;
         this.reviewRepository = reviewRepository;
         this.customerRepository = customerRepository;
-        this.promotionRepository = promotionRepository;
+        this.promotionService = promotionService;
         this.reviewService = reviewService;
     }
 
@@ -71,6 +74,7 @@ public class HomeController extends BaseController {
         // Field cũ
         private Long maLoai;
         private String name;
+        private String description;
         private Integer soNguoi;
         private Double price;
         private List<Room> phongs;
@@ -89,6 +93,9 @@ public class HomeController extends BaseController {
         private String trangThai;
         private String viewDirection;
         private String locationZone;
+        private Double diemDanhGia;
+        private Long soDanhGia;
+        private Long soLuotDat;
 
         public RoomTypeDTO() {
             this.phongs = new ArrayList<>();
@@ -104,6 +111,8 @@ public class HomeController extends BaseController {
         User user = (User) session.getAttribute("user");
         if (user != null && user.getRoleId() != null) {
             long roleId = user.getRoleId();
+            if (roleId == 8L)
+                return "redirect:/admin/roles";
             if (roleId == 1L)
                 return "redirect:/admin/users";
             if (roleId == 2L)
@@ -116,39 +125,84 @@ public class HomeController extends BaseController {
 
         // ── 1. PHÒNG NỔI BẬT ──
         List<Room> allRooms = roomRepository.findAll();
-        Map<Long, RoomType> typeMap = roomTypeRepository.findAll().stream()
+        List<RoomType> roomTypes = roomTypeRepository.findAll();
+        Map<Long, RoomType> typeMap = roomTypes.stream()
                 .collect(Collectors.toMap(RoomType::getId, t -> t));
+        Map<String, String> directionOptions = new LinkedHashMap<>();
+        allRooms.stream().map(Room::getViewDirection).map(this::normalizeDirection)
+                .filter(value -> !value.isBlank())
+                .forEach(value -> directionOptions.putIfAbsent(value, directionLabel(value)));
+        model.addAttribute("roomTypes", roomTypes);
+        model.addAttribute("directionOptions", directionOptions.entrySet().stream()
+                .map(entry -> new DirectionOption(entry.getKey(), entry.getValue())).toList());
 
         List<BookingDetail> allDetails = bookingDetailRepository.findAll();
-        Map<Long, Long> roomBookingCounts = allDetails.stream()
-                .filter(d -> d.getRoomId() != null)
-                .collect(Collectors.groupingBy(BookingDetail::getRoomId, Collectors.counting()));
+        List<Review> publicReviews = reviewRepository.findAll().stream()
+                .filter(review -> review.getRating() != null
+                        && (review.getStatus() == null || "Hiện".equalsIgnoreCase(review.getStatus())))
+                .filter(review -> review.getRoomTypeIds() != null)
+                .toList();
+
+        Map<Long, Double> roomTypeRatings = publicReviews.stream()
+                .flatMap(review -> review.getRoomTypeIds().stream()
+                        .map(typeId -> Map.entry(typeId, review.getRating().doubleValue())))
+                .collect(Collectors.groupingBy(Map.Entry::getKey,
+                        Collectors.averagingDouble(Map.Entry::getValue)));
+
+        Map<Long, Long> roomTypeReviewCounts = publicReviews.stream()
+                .flatMap(review -> review.getRoomTypeIds().stream())
+                .collect(Collectors.groupingBy(typeId -> typeId, Collectors.counting()));
+
+        Map<Long, Room> roomById = allRooms.stream()
+                .filter(room -> room.getId() != null)
+                .collect(Collectors.toMap(Room::getId, room -> room, (first, ignored) -> first));
+        Map<Long, Long> roomTypeBookingCounts = allDetails.stream()
+                .map(BookingDetail::getRoomId)
+                .map(roomById::get)
+                .filter(room -> room != null && room.getRoomTypeId() != null)
+                .collect(Collectors.groupingBy(Room::getRoomTypeId, Collectors.counting()));
 
         List<RoomTypeDTO> danhSach = allRooms.stream()
                 .filter(r -> r.getRoomTypeId() != null)
                 .map(r -> toDTO(r, typeMap.get(r.getRoomTypeId())))
                 .collect(Collectors.toList());
 
-        danhSach.sort((a, b) -> {
-            long cA = roomBookingCounts.getOrDefault(a.getMaPhong(), 0L);
-            long cB = roomBookingCounts.getOrDefault(b.getMaPhong(), 0L);
-            if (cA != cB)
-                return Long.compare(cB, cA);
-            return Double.compare(
-                    b.getGiaPhong() != null ? b.getGiaPhong() : 0,
-                    a.getGiaPhong() != null ? a.getGiaPhong() : 0);
-        });
-
         // Giao diện khách hàng chỉ giới thiệu loại phòng; không lặp hoặc công khai số phòng vật lý.
-        List<RoomTypeDTO> phongNoiBat = new ArrayList<>(danhSach.stream()
+        List<RoomTypeDTO> uniqueTypes = new ArrayList<>(danhSach.stream()
                 .filter(dto -> dto.getMaLoai() != null)
                 .collect(Collectors.toMap(RoomTypeDTO::getMaLoai, dto -> dto, (first, ignored) -> first,
                         LinkedHashMap::new))
-                .values()).stream().limit(6).collect(Collectors.toList());
+                .values());
+        Map<Long, List<Room>> roomsByType = allRooms.stream()
+                .filter(room -> room.getRoomTypeId() != null)
+                .collect(Collectors.groupingBy(Room::getRoomTypeId));
+        uniqueTypes.forEach(dto -> {
+            dto.setHinhAnhHienThi(selectTypeImage(
+                    typeMap.get(dto.getMaLoai()),
+                    roomsByType.getOrDefault(dto.getMaLoai(), List.of())));
+            dto.setImageUrl(dto.getHinhAnhHienThi());
+            dto.setDiemDanhGia(roomTypeRatings.getOrDefault(dto.getMaLoai(), 0D) * 2D);
+            dto.setSoDanhGia(roomTypeReviewCounts.getOrDefault(dto.getMaLoai(), 0L));
+            dto.setSoLuotDat(roomTypeBookingCounts.getOrDefault(dto.getMaLoai(), 0L));
+        });
+
+        List<RoomTypeDTO> phongNoiBat = uniqueTypes.stream()
+                .filter(dto -> dto.getSoDanhGia() != null && dto.getSoDanhGia() > 0)
+                .sorted(Comparator.comparing(RoomTypeDTO::getDiemDanhGia).reversed()
+                        .thenComparing(RoomTypeDTO::getSoDanhGia, Comparator.reverseOrder())
+                        .thenComparing(RoomTypeDTO::getSoLuotDat, Comparator.reverseOrder()))
+                .limit(6)
+                .toList();
         model.addAttribute("phongNoiBat", phongNoiBat);
 
-        // ── 2. LOẠI PHÒNG ──
-        model.addAttribute("loaiPhong", roomTypeRepository.findAll());
+        List<RoomTypeDTO> loaiPhongPhoBien = uniqueTypes.stream()
+                .sorted(Comparator.comparing(RoomTypeDTO::getSoLuotDat).reversed()
+                        .thenComparing(RoomTypeDTO::getDiemDanhGia, Comparator.reverseOrder())
+                        .thenComparing(RoomTypeDTO::getTenLoaiPhong,
+                                Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)))
+                .limit(6)
+                .toList();
+        model.addAttribute("loaiPhongPhoBien", loaiPhongPhoBien);
 
         // ── 3. DỊCH VỤ ──
         model.addAttribute("dichVuNoiBat", serviceRepository.findAll());
@@ -177,33 +231,17 @@ public class HomeController extends BaseController {
                 .collect(Collectors.toList());
         model.addAttribute("danhGiaNoiBat", danhGiaNoiBat);
 
-        // ── 5. FLASH SALE (promotion đang chạy) ──
+        // Hiển thị mọi khuyến mãi công khai đang hiệu lực. Voucher riêng tư vẫn
+        // không xuất hiện; voucher công khai được phép hiển thị để khách sao chép mã.
         Date now = new Date();
-        Promotion flashSale = promotionRepository.findAll().stream()
-                .filter(p -> p.getStartDate() != null && p.getEndDate() != null)
-                .filter(p -> !now.before(p.getStartDate()) && !now.after(p.getEndDate()))
-                .max(Comparator.comparing(Promotion::getDiscountPercent,
-                        Comparator.nullsLast(Comparator.naturalOrder())))
-                .orElse(null);
-
-        // Nếu không có promotion active → lấy promotion sắp diễn ra
-        if (flashSale == null) {
-            flashSale = promotionRepository.findAll().stream()
-                    .filter(p -> p.getEndDate() != null && p.getEndDate().after(now))
-                    .min(Comparator.comparing(Promotion::getStartDate,
-                            Comparator.nullsLast(Comparator.naturalOrder())))
-                    .orElse(null);
-        }
-
-        // Nếu vẫn null → lấy promotion bất kỳ (demo)
-        if (flashSale == null) {
-            flashSale = promotionRepository.findAll().stream()
-                    .max(Comparator.comparing(Promotion::getDiscountPercent,
-                            Comparator.nullsLast(Comparator.naturalOrder())))
-                    .orElse(null);
-        }
-
-        model.addAttribute("flashSale", flashSale);
+        List<Promotion> flashSales = promotionService.activePublicPromotions().stream()
+                .sorted(Comparator.comparing(Promotion::getPriority,
+                                Comparator.nullsFirst(Comparator.reverseOrder()))
+                        .thenComparing(Promotion::getDiscountPercent,
+                                Comparator.nullsFirst(Comparator.reverseOrder())))
+                .toList();
+        model.addAttribute("flashSales", flashSales);
+        model.addAttribute("flashSale", flashSales.isEmpty() ? null : flashSales.get(0));
 
         // Đếm số phòng Trống (để hiển thị "chỉ còn X phòng")
         long soPhongTrong = allRooms.stream()
@@ -211,15 +249,50 @@ public class HomeController extends BaseController {
                 .count();
         model.addAttribute("soPhongTrong", soPhongTrong);
 
-        // Giây còn lại của flash sale
-        if (flashSale != null && flashSale.getEndDate() != null) {
-            long diff = flashSale.getEndDate().getTime() - now.getTime();
+        Promotion firstFlashSale = flashSales.isEmpty() ? null : flashSales.get(0);
+        if (firstFlashSale != null && firstFlashSale.getEndDate() != null) {
+            java.time.ZoneId hotelZone = java.time.ZoneId.of("Asia/Ho_Chi_Minh");
+            long inclusiveEnd = firstFlashSale.getEndDate().toInstant()
+                    .atZone(hotelZone)
+                    .toLocalDate()
+                    .plusDays(1)
+                    .atStartOfDay(hotelZone)
+                    .toInstant()
+                    .minusMillis(1)
+                    .toEpochMilli();
+            long diff = inclusiveEnd - now.getTime();
             model.addAttribute("flashSaleSeconds", Math.max(diff / 1000, 0));
         } else {
             model.addAttribute("flashSaleSeconds", 0);
         }
 
         return "view/home/index";
+    }
+
+    private String normalizeDirection(String direction) {
+        if (direction == null || direction.isBlank()) return "";
+        String value = Normalizer.normalize(direction, Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "")
+                .toUpperCase(Locale.ROOT)
+                .replace('Đ', 'D')
+                .trim();
+        if (value.contains("BIEN") || value.equals("SEA")) return "SEA";
+        if (value.contains("THANH PHO") || value.equals("CITY")) return "CITY";
+        if (value.contains("NUI") || value.equals("MOUNTAIN")) return "MOUNTAIN";
+        if (value.contains("VUON") || value.equals("GARDEN")) return "GARDEN";
+        if (value.contains("HO") || value.equals("LAKE")) return "LAKE";
+        return value;
+    }
+
+    private String directionLabel(String direction) {
+        return switch (normalizeDirection(direction)) {
+            case "SEA" -> "Hướng biển";
+            case "CITY" -> "Hướng thành phố";
+            case "MOUNTAIN" -> "Hướng núi";
+            case "GARDEN" -> "Hướng vườn";
+            case "LAKE" -> "Hướng hồ";
+            default -> direction == null || direction.isBlank() ? "Khác" : direction;
+        };
     }
 
     // ================================================================
@@ -310,6 +383,18 @@ public class HomeController extends BaseController {
     // ================================================================
     // HELPERS
     // ================================================================
+    private String selectTypeImage(RoomType type, List<Room> rooms) {
+        if (type != null && type.getImageUrl() != null && !type.getImageUrl().isBlank()) {
+            return type.getImageUrl().trim();
+        }
+        return rooms.stream()
+                .map(Room::getImageUrl)
+                .filter(image -> image != null && !image.isBlank())
+                .map(String::trim)
+                .findFirst()
+                .orElse("/images/a1.jpg");
+    }
+
     private RoomTypeDTO toDTO(Room r, RoomType t) {
         RoomTypeDTO dto = new RoomTypeDTO();
         dto.setMaPhong(r.getId());
@@ -318,10 +403,11 @@ public class HomeController extends BaseController {
         String typeName = (t != null && t.getName() != null) ? t.getName() : "Phòng";
         dto.setTenLoaiPhong(typeName);
 
-        String img = r.getImageUrl();
-        if (img == null || img.isBlank()) {
-            img = (t != null && t.getImageUrl() != null) ? t.getImageUrl() : "default.jpg";
-        }
+        // Trang chủ giới thiệu LOẠI PHÒNG nên ưu tiên ảnh đại diện của loại phòng.
+        // Chỉ dùng ảnh phòng vật lý làm dự phòng khi loại phòng chưa có ảnh.
+        String img = t != null ? t.getImageUrl() : null;
+        if (img == null || img.isBlank()) img = r.getImageUrl();
+        if (img == null || img.isBlank()) img = "/images/a1.jpg";
         dto.setHinhAnhHienThi(img);
 
         dto.setSucChua(t != null && t.getMaxOccupancy() != null ? t.getMaxOccupancy() : 2);

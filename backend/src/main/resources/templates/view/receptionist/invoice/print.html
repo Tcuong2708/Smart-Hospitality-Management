@@ -250,7 +250,20 @@
 
     .inv-total {
       text-align: right;
+      min-width: 285px;
     }
+
+    .inv-total-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 28px;
+      margin-bottom: 5px;
+      font-size: 12px;
+      color: var(--text-soft);
+    }
+
+    .inv-total-row strong { color: var(--navy); }
+    .inv-total-row.discount strong { color: #168348; }
 
     .inv-total-label {
       font-size: 11px;
@@ -299,7 +312,7 @@
     /* ---------- PRINT ---------- */
     @page {
       size: A4;
-      margin: 12mm;
+      margin: 8mm 10mm;
     }
 
     @media print {
@@ -318,7 +331,49 @@
         padding: 0;
         box-shadow: none;
         border-radius: 0;
+        font-size: 11px;
+        line-height: 1.35;
       }
+
+      .inv-header {
+        display: flex !important;
+        flex-direction: row !important;
+        justify-content: space-between !important;
+        align-items: flex-start !important;
+        padding-bottom: 12px;
+      }
+      .inv-meta { text-align: right !important; }
+      .inv-info {
+        display: grid !important;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
+        padding: 14px 0;
+        gap: 22px;
+      }
+      .inv-info.right,
+      .inv-info.right h3 { text-align: right !important; }
+      .inv-section { margin: 14px 0 8px; }
+      .inv-table thead th { padding: 7px 9px; }
+      .inv-table tbody td { padding: 8px 9px; }
+      .inv-total-wrap { margin-top: 14px; padding-top: 12px; break-inside: avoid; }
+      .inv-total-wrap {
+        display: flex !important;
+        flex-direction: row !important;
+        justify-content: space-between !important;
+        align-items: flex-end !important;
+      }
+      .inv-thanks { max-width: 50% !important; }
+      .inv-total { text-align: right !important; }
+      .inv-sign {
+        display: grid !important;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
+        gap: 48px !important;
+        width: 100% !important;
+        margin-top: 18px;
+        padding-top: 8px;
+        break-inside: avoid;
+      }
+      .inv-sign > div { min-width: 0; text-align: center !important; }
+      .inv-sign-space { height: 28px; }
 
       .inv-table thead th {
         background: #F5F6F8 !important;
@@ -423,10 +478,10 @@
       <div class="inv-info right">
         <h3>Thông tin lưu trú</h3>
         <div class="inv-info-line">
-          Check-in: <b th:text="${#dates.format(invoice.ngayCheckIn, 'dd/MM/yyyy')}">01/01/2026</b>
+          Nhận phòng: <b th:text="${#dates.format(invoice.ngayCheckIn, 'dd/MM/yyyy')}">01/01/2026</b>
         </div>
         <div class="inv-info-line">
-          Check-out: <b th:text="${#dates.format(invoice.ngayCheckOut, 'dd/MM/yyyy')}">02/01/2026</b>
+          Trả phòng: <b th:text="${#dates.format(invoice.ngayCheckOut, 'dd/MM/yyyy')}">02/01/2026</b>
         </div>
         <div class="inv-info-nights" th:text="'(' + ${soDem} + ' đêm)'">(1 đêm)</div>
       </div>
@@ -449,11 +504,10 @@
           <td class="cell-name" th:text="${invoice.tenPhong}">Tên phòng</td>
           <td class="text-center">1</td>
           <td class="text-center" th:text="${soDem}">1</td>
-          <td class="text-right cell-price" th:text="${invoice.phong != null
-                            ? #numbers.formatDecimal(invoice.phong.price, 0, 'POINT', 0, 'COMMA') + ' đ'
-                            : '-'}">0 đ</td>
           <td class="text-right cell-price"
-            th:text="${#numbers.formatDecimal(invoice.totalPrice, 0, 'POINT', 0, 'COMMA')} + ' đ'">
+            th:text="${#numbers.formatDecimal(invoice.subtotal / soDem, 0, 'POINT', 0, 'COMMA')} + ' đ'">0 đ</td>
+          <td class="text-right cell-price"
+            th:text="${#numbers.formatDecimal(invoice.subtotal, 0, 'POINT', 0, 'COMMA')} + ' đ'">
             0 đ</td>
         </tr>
       </tbody>
@@ -465,6 +519,22 @@
         Cảm ơn quý khách đã tin tưởng chọn May Hotel Luxury!
       </div>
       <div class="inv-total">
+        <div class="inv-total-row">
+          <span>Tạm tính</span>
+          <strong th:text="${#numbers.formatDecimal(invoice.subtotal, 0, 'POINT', 0, 'COMMA')} + ' đ'">0 đ</strong>
+        </div>
+        <div class="inv-total-row discount" th:if="${invoice.discountAmount != null and invoice.discountAmount > 0}">
+          <span th:text="${invoice.promotionCode != null and !#strings.isEmpty(invoice.promotionCode) ? 'Khuyến mãi (' + invoice.promotionCode + ')' : 'Khuyến mãi và điểm'}">Khuyến mãi</span>
+          <strong th:text="'- ' + ${#numbers.formatDecimal(invoice.discountAmount, 0, 'POINT', 0, 'COMMA')} + ' đ'">- 0 đ</strong>
+        </div>
+        <div class="inv-total-row">
+          <span>Thành tiền trước thuế</span>
+          <strong th:text="${#numbers.formatDecimal(invoice.taxableAmount != null ? invoice.taxableAmount : invoice.subtotal - invoice.discountAmount, 0, 'POINT', 0, 'COMMA')} + ' đ'">0 đ</strong>
+        </div>
+        <div class="inv-total-row">
+          <span>Thuế GTGT (10%)</span>
+          <strong th:text="${#numbers.formatDecimal(invoice.taxAmount, 0, 'POINT', 0, 'COMMA')} + ' đ'">0 đ</strong>
+        </div>
         <div class="inv-total-label">Tổng thanh toán</div>
         <div class="inv-total-value"
           th:text="${#numbers.formatDecimal(invoice.totalPrice, 0, 'POINT', 0, 'COMMA')} + ' đ'">

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:http_parser/http_parser.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:may_hotel_app/features/admin/models/staff_model.dart';
@@ -185,11 +186,25 @@ class HotelApiProvider {
       if (response.statusCode == 200) {
         return response.data['data'] ?? [];
       }
+
       return [];
     } catch (e) {
       _handleError("Lỗi bốc lịch sử phòng đặt", e);
       rethrow;
     }
+  }
+
+  Future<List<dynamic>> getUserNotifications() async {
+    final response = await _dio.get('/api/v1/mobile/permissions/notifications');
+    final data = response.data;
+    if (data is Map && data['data'] is List) {
+      return List<dynamic>.from(data['data'] as List);
+    }
+    return <dynamic>[];
+  }
+
+  Future<void> markAllUserNotificationsAsRead() async {
+    await _dio.post('/api/v1/mobile/permissions/notifications/read-all');
   }
 
   Future<bool> postCheckIn({
@@ -370,6 +385,8 @@ class HotelApiProvider {
     required File selfieImage,
     String? identityValue,
     String? nfcProof,
+    bool? sodRead,
+    bool? activeAuthenticationResponded,
   }) async {
     try {
       final formData = FormData.fromMap({
@@ -379,13 +396,22 @@ class HotelApiProvider {
           'identityValue': identityValue.trim(),
         if (nfcProof != null && nfcProof.trim().isNotEmpty)
           'nfcProof': nfcProof.trim(),
+        if (sodRead != null) 'sodRead': sodRead,
+        if (activeAuthenticationResponded != null)
+          'activeAuthenticationResponded': activeAuthenticationResponded,
         'documentImage': await MultipartFile.fromFile(
           documentImage.path,
-          filename: 'identity-document.jpg',
+          filename: documentImage.path.toLowerCase().endsWith('.jp2')
+              ? 'identity-document.jp2'
+              : 'identity-document.jpg',
+          contentType: documentImage.path.toLowerCase().endsWith('.jp2')
+              ? MediaType('image', 'jp2')
+              : MediaType('image', 'jpeg'),
         ),
         'selfieImage': await MultipartFile.fromFile(
           selfieImage.path,
           filename: 'selfie.jpg',
+          contentType: MediaType('image', 'jpeg'),
         ),
       });
       final response = await _dio.post(

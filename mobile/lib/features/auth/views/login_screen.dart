@@ -19,26 +19,68 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final TextEditingController _emailController = TextEditingController();
+  final TextEditingController _usernameController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
   final LocalAuthentication _localAuth = LocalAuthentication();
   final AuthApiService _apiService = AuthApiService();
   static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
   static const String _biometricUsernameKey = 'biometric_username';
   static const String _biometricPasswordKey = 'biometric_password';
+  static const String _rememberLoginKey = 'remember_login';
+  static const String _rememberedUsernameKey = 'remembered_username';
+  static const String _rememberedPasswordKey = 'remembered_password';
 
   bool _isPasswordObscured = true;
   bool _isLoading = false;
+  bool _rememberLogin = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRememberedLogin();
+  }
+
+  Future<void> _loadRememberedLogin() async {
+    final prefs = await SharedPreferences.getInstance();
+    final rememberLogin = prefs.getBool(_rememberLoginKey) ?? false;
+    if (!rememberLogin) return;
+
+    final username = await _secureStorage.read(key: _rememberedUsernameKey);
+    final password = await _secureStorage.read(key: _rememberedPasswordKey);
+    if (!mounted || username == null || password == null) return;
+
+    final rememberedUsername = username;
+    final rememberedPassword = password;
+
+    setState(() {
+      _rememberLogin = true;
+      _usernameController.text = rememberedUsername;
+      _passwordController.text = rememberedPassword;
+    });
+  }
+
+  Future<void> _saveRememberedLogin(String username, String password) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_rememberLoginKey, _rememberLogin);
+
+    if (_rememberLogin) {
+      await _secureStorage.write(key: _rememberedUsernameKey, value: username);
+      await _secureStorage.write(key: _rememberedPasswordKey, value: password);
+    } else {
+      await _secureStorage.delete(key: _rememberedUsernameKey);
+      await _secureStorage.delete(key: _rememberedPasswordKey);
+    }
+  }
 
   @override
   void dispose() {
-    _emailController.dispose();
+    _usernameController.dispose();
     _passwordController.dispose();
     super.dispose();
   }
 
   Future<void> _handleLoginProcess() async {
-    String usernameInput = _emailController.text.trim();
+    String usernameInput = _usernameController.text.trim();
     String passwordInput = _passwordController.text.trim();
 
     if (usernameInput.isEmpty || passwordInput.isEmpty) {
@@ -46,13 +88,12 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
-    // Validation: Username must be email or phone (10 digits starting with 0)
-    final usernameRegex = RegExp(
-      r'^([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}|0[0-9]{9})$',
-    );
-    if (!usernameRegex.hasMatch(usernameInput)) {
+    // Dùng cùng tên đăng nhập với web để thao tác nhanh và nhất quán.
+    if (usernameInput.length < 3 ||
+        usernameInput.length > 100 ||
+        RegExp(r'\s').hasMatch(usernameInput)) {
       _showCustomSnackBar(
-        "Vui lòng nhập đúng định dạng Email hoặc Số điện thoại",
+        "Tên đăng nhập phải từ 3 đến 100 ký tự và không chứa khoảng trắng",
         Colors.orange,
       );
       return;
@@ -86,6 +127,7 @@ class _LoginScreenState extends State<LoginScreen> {
           key: _biometricPasswordKey,
           value: passwordInput,
         );
+        await _saveRememberedLogin(usernameInput, passwordInput);
 
         final userId = int.tryParse(loginResult['id']?.toString() ?? '');
         AuthStateService().login(role, username, userId: userId);
@@ -305,13 +347,30 @@ class _LoginScreenState extends State<LoginScreen> {
               child: Column(
                 children: [
                   SizedBox(height: Responsive.height(context) * 0.02),
-                  Text(
-                    "May Hotel",
-                    style: TextStyle(
-                      fontSize: Responsive.sp(context, 35),
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 1.5,
+                  Image.asset(
+                    'assets/images/icon_app.png',
+                    width: Responsive.sp(context, 112),
+                    height: Responsive.sp(context, 112),
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, __, ___) => Icon(
+                      Icons.hotel_rounded,
+                      size: Responsive.sp(context, 72),
                       color: isDarkMode ? Colors.amber : colorScheme.primary,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Image.asset(
+                    'assets/images/logo_web.png',
+                    width: Responsive.sp(context, 190),
+                    height: Responsive.sp(context, 64),
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, _, _) => Text(
+                      'May Hotel',
+                      style: TextStyle(
+                        fontSize: Responsive.sp(context, 35),
+                        fontWeight: FontWeight.bold,
+                        color: isDarkMode ? Colors.amber : colorScheme.primary,
+                      ),
                     ),
                   ),
                   Text(
@@ -323,9 +382,9 @@ class _LoginScreenState extends State<LoginScreen> {
                   const SizedBox(height: 30),
                   _buildTextField(
                     context,
-                    hint: "Email hoặc Số điện thoại",
+                    hint: "Tên đăng nhập",
                     icon: Icons.person_outline,
-                    controller: _emailController,
+                    controller: _usernameController,
                   ),
                   SizedBox(height: Responsive.sp(context, 20)),
                   _buildTextField(
@@ -335,27 +394,70 @@ class _LoginScreenState extends State<LoginScreen> {
                     isPassword: true,
                     controller: _passwordController,
                   ),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => const ForgotPasswordScreen(),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: InkWell(
+                          onTap: _isLoading
+                              ? null
+                              : () => setState(
+                                  () => _rememberLogin = !_rememberLogin,
+                                ),
+                          child: Row(
+                            children: [
+                              Checkbox(
+                                value: _rememberLogin,
+                                visualDensity: VisualDensity.compact,
+                                materialTapTargetSize:
+                                    MaterialTapTargetSize.shrinkWrap,
+                                activeColor: isDarkMode
+                                    ? Colors.amber
+                                    : colorScheme.primary,
+                                onChanged: _isLoading
+                                    ? null
+                                    : (value) => setState(
+                                        () => _rememberLogin = value ?? false,
+                                      ),
+                              ),
+                              Expanded(
+                                child: Text(
+                                  "Ghi nhớ đăng nhập",
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: colorScheme.onSurface.withValues(
+                                      alpha: 0.75,
+                                    ),
+                                    fontSize: Responsive.sp(context, 12),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                        );
-                      },
-                      child: Text(
-                        "Quên mật khẩu?",
-                        style: TextStyle(
-                          color: isDarkMode
-                              ? Colors.amber
-                              : colorScheme.primary,
-                          fontWeight: FontWeight.bold,
                         ),
                       ),
-                    ),
+                      TextButton(
+                        onPressed: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) =>
+                                  const ForgotPasswordScreen(),
+                            ),
+                          );
+                        },
+                        child: Text(
+                          "Quên mật khẩu?",
+                          style: TextStyle(
+                            color: isDarkMode
+                                ? Colors.amber
+                                : colorScheme.primary,
+                            fontWeight: FontWeight.bold,
+                            fontSize: Responsive.sp(context, 12),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                   SizedBox(height: Responsive.sp(context, 10)),
                   Row(

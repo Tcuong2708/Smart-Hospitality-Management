@@ -17,7 +17,7 @@
         rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css"
         crossorigin="anonymous" referrerpolicy="no-referrer">
-    <link rel="stylesheet" th:href="@{/css/styles.css(v='20261029-2')}">
+    <link rel="stylesheet" th:href="@{/css/styles.css(v='20261103-1')}">
 
     <th:block layout:fragment="additional-css"></th:block>
 </head>
@@ -27,7 +27,16 @@
     <!-- ── Top ticker ── -->
     <div class="top-ticker">
         <div class="ticker-track">
-            <span><i class="fa-solid fa-bolt"></i> Ưu đãi hôm nay — tiết kiệm đến 20% cho khách đặt sớm</span>
+            <th:block th:if="${publicPromotionMessages != null and !#lists.isEmpty(publicPromotionMessages)}">
+                <span th:each="message : ${publicPromotionMessages}">
+                    <i class="fa-solid fa-bolt"></i>
+                    <strong>Ưu đãi đang áp dụng:</strong>
+                    <th:block th:text="${message}">Khuyến mãi</th:block>
+                </span>
+            </th:block>
+            <span th:if="${publicPromotionMessages == null or #lists.isEmpty(publicPromotionMessages)}">
+                <i class="fa-solid fa-bolt"></i> Theo dõi các chương trình ưu đãi mới tại May Hotel
+            </span>
             <span><i class="fa-solid fa-wand-magic-sparkles"></i> Phòng sạch đẹp, tiện nghi đầy đủ, hỗ trợ 24/7</span>
             <span><i class="fa-solid fa-umbrella-beach"></i> Trải nghiệm lưu trú đẳng cấp tại May Hotel</span>
             <span><i class="fa-solid fa-bell-concierge"></i> Lễ tân thân thiện — thanh toán tiện lợi</span>
@@ -50,7 +59,7 @@
 
             <div class="mh-header-actions">
                 <!-- Bell thông báo — chỉ hiện khi đăng nhập -->
-                <a th:if="${false}" th:href="@{/customer/notifications}" class="mh-help mh-notif-bell"
+                <a th:if="${session.user != null}" th:href="@{/customer/notifications}" class="mh-help mh-notif-bell"
                     aria-label="Thông báo" title="Thông báo">
                     <i class="fa-solid fa-bell"></i>
                     <span id="mhNotifBadge" class="mh-notif-badge">0</span>
@@ -72,7 +81,8 @@
                         <a th:href="@{/booking/history}"><i class="fa-solid fa-clock-rotate-left"></i> Lịch sử đặt
                             phòng</a>
                         <a th:href="@{/account/points}"><i class="fa-solid fa-star"></i> Điểm thưởng</a>
-                        <!-- Chỉ bật thông báo/voucher sau khi ghép đủ repository và API tương ứng. -->
+                        <a th:href="@{/customer/vouchers}"><i class="fa-solid fa-ticket"></i> Ưu đãi của tôi</a>
+                        <a th:href="@{/customer/notifications}"><i class="fa-solid fa-bell"></i> Thông báo</a>
                         <a href="#" onclick="event.preventDefault(); document.getElementById('logoutForm').submit();">
                             <i class="fa-solid fa-right-from-bracket"></i> Đăng xuất
                         </a>
@@ -118,9 +128,9 @@
                     <img th:src="@{/images/logo-web.png}" alt="MAY HOTEL">
                     <p class="footer-tagline">Trọn vẹn trải nghiệm — lưu trú an tâm.</p>
                     <div class="footer-socials">
-                        <a href="#"><i class="fa-brands fa-facebook-f"></i></a>
-                        <a href="#"><i class="fa-brands fa-instagram"></i></a>
-                        <a href="#"><i class="fa-brands fa-tiktok"></i></a>
+                        <a href="#" aria-label="Facebook"><i class="fa-brands fa-facebook-f" aria-hidden="true"></i></a>
+                        <a href="#" aria-label="Instagram"><i class="fa-brands fa-instagram" aria-hidden="true"></i></a>
+                        <a href="#" aria-label="TikTok"><i class="fa-brands fa-tiktok" aria-hidden="true"></i></a>
                     </div>
                 </div>
                 <div class="footer-col">
@@ -188,10 +198,10 @@
     </form>
 
     <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
-    <script th:src="@{/js/main.js(v='20261029-2')}"></script>
+    <script th:src="@{/js/main.js(v='20261103-1')}"></script>
 
     <!-- Bell thông báo — fetch + poll -->
-    <script th:if="${false}">
+    <script th:if="${session.user != null}">
         (function () {
             'use strict';
 

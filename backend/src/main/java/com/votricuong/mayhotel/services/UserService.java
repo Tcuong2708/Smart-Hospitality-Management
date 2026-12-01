@@ -37,7 +37,7 @@ public class UserService {
         if (user == null) throw new IllegalArgumentException("Dữ liệu tài khoản không được để trống");
         user.setUsername(com.votricuong.mayhotel.utils.InputValidator.username(user.getUsername()));
         user.setEmail(com.votricuong.mayhotel.utils.InputValidator.email(user.getEmail(), true));
-        user.setPassword(com.votricuong.mayhotel.utils.InputValidator.password(user.getPassword()));
+        user.setPassword(com.votricuong.mayhotel.utils.InputValidator.adminUserPassword(user.getPassword()));
         if (user.getFullName() != null && !user.getFullName().isBlank()) {
             user.setFullName(com.votricuong.mayhotel.utils.InputValidator.requiredText(
                     user.getFullName(), "Họ và tên", 100));
@@ -52,7 +52,7 @@ public class UserService {
                 user.getAddress(), "Địa chỉ", 300));
         user.setNationality(com.votricuong.mayhotel.utils.InputValidator.optionalText(
                 user.getNationality(), "Quốc tịch", 100));
-        if (user.getRoleId() == null || user.getRoleId() < 1 || user.getRoleId() > 7) {
+        if (user.getRoleId() == null || user.getRoleId() < 1 || user.getRoleId() > 8) {
             throw new IllegalArgumentException("Vai trò tài khoản không hợp lệ");
         }
         if (userRepository.findFirstByEmail(user.getEmail()).isPresent() || userRepository.findFirstByUsername(user.getUsername()).isPresent()) {
@@ -106,14 +106,14 @@ public class UserService {
             user.setStatus(status);
         }
         if (userDetails.getRoleId() != null) {
-            if (userDetails.getRoleId() < 1 || userDetails.getRoleId() > 7) {
+            if (userDetails.getRoleId() < 1 || userDetails.getRoleId() > 8) {
                 throw new IllegalArgumentException("Vai trò tài khoản không hợp lệ");
             }
             user.setRoleId(userDetails.getRoleId());
         }
         if (userDetails.getPassword() != null && !userDetails.getPassword().isEmpty()) {
             user.setPassword(authService.hashPassword(
-                    com.votricuong.mayhotel.utils.InputValidator.password(userDetails.getPassword())));
+                    com.votricuong.mayhotel.utils.InputValidator.adminUserPassword(userDetails.getPassword())));
         }
         return userRepository.save(user);
     }

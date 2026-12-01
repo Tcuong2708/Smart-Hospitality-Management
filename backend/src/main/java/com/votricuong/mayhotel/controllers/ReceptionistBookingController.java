@@ -12,6 +12,7 @@ import com.votricuong.mayhotel.repositories.InvoiceRepository;
 import com.votricuong.mayhotel.documents.Invoice;
 import com.votricuong.mayhotel.services.SequenceGeneratorService;
 import com.votricuong.mayhotel.services.BookingAvailabilityService;
+import com.votricuong.mayhotel.services.RoomStatusService;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import java.time.LocalDate;
@@ -31,6 +33,7 @@ import java.util.stream.Collectors;
 import com.votricuong.mayhotel.documents.BookingDetail;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Calendar;
 import java.time.temporal.ChronoUnit;
@@ -48,6 +51,7 @@ public class ReceptionistBookingController extends BaseController {
     private final SequenceGeneratorService sequenceGeneratorService;
     private final BookingAvailabilityService bookingAvailabilityService;
     private final com.votricuong.mayhotel.services.NoShowPredictionService noShowPredictionService;
+    private final RoomStatusService roomStatusService;
 
     public ReceptionistBookingController(RoomRepository roomRepository,
                                          RoomTypeRepository roomTypeRepository,
@@ -57,7 +61,8 @@ public class ReceptionistBookingController extends BaseController {
                                          InvoiceRepository invoiceRepository,
                                          SequenceGeneratorService sequenceGeneratorService,
                                          BookingAvailabilityService bookingAvailabilityService,
-                                         com.votricuong.mayhotel.services.NoShowPredictionService noShowPredictionService) {
+                                         com.votricuong.mayhotel.services.NoShowPredictionService noShowPredictionService,
+                                         RoomStatusService roomStatusService) {
         this.roomRepository = roomRepository;
         this.roomTypeRepository = roomTypeRepository;
         this.customerRepository = customerRepository;
@@ -67,6 +72,7 @@ public class ReceptionistBookingController extends BaseController {
         this.sequenceGeneratorService = sequenceGeneratorService;
         this.bookingAvailabilityService = bookingAvailabilityService;
         this.noShowPredictionService = noShowPredictionService;
+        this.roomStatusService = roomStatusService;
     }
 
     @GetMapping
@@ -122,13 +128,70 @@ public class ReceptionistBookingController extends BaseController {
             return o2.getBookingDate().compareTo(o1.getBookingDate());
         });
 
-        setPageTitle(model, "Lễ tân - Đặt phòng trực tiếp");
+        setPageTitle(model, "Lễ tân - Quản lý đặt phòng");
         model.addAttribute("vacantRooms", vacantRooms);
         model.addAttribute("bookings", displayBookings);
         model.addAttribute("roomTypes", roomTypeRepository.findAll());
         setExtraCSS(model, "view/receptionist/booking/index :: extra_css");
         setExtraJS(model, "view/receptionist/booking/index :: extra_js");
         return render(model, "view/receptionist/booking/index");
+    }
+
+    @GetMapping("/api/available-rooms")
+    @ResponseBody
+    public List<Map<String, Object>> availableRooms(
+            @RequestParam("checkin") @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate checkin,
+            @RequestParam("checkout") @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate checkout) {
+        com.votricuong.mayhotel.utils.InputValidator.stay(checkin, checkout);
+        Date expectedIn = Date.from(checkin.atStartOfDay(ZoneOffset.UTC).toInstant());
+        Date expectedOut = Date.from(checkout.atStartOfDay(ZoneOffset.UTC).toInstant());
+        return bookingAvailabilityService.findAvailableRooms(null, expectedIn, expectedOut).stream()
+                .map(room -> {
+                    Map<String, Object> result = new HashMap<>();
+                    result.put("id", room.getId());
+                    result.put("name", room.getName());
+                    result.put("price", room.getPrice());
+                    result.put("roomTypeId", room.getRoomTypeId());
+                    return result;
+                })
+                .collect(Collectors.toList());
+    }
+
+    @GetMapping("/detail/{id}")
+    @ResponseBody
+    public Map<String, Object> detail(@org.springframework.web.bind.annotation.PathVariable Long id) {
+        BookingOrder order = bookingOrderRepository.findById(id)
+                .orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.NOT_FOUND, "Không tìm thấy đơn đặt phòng"));
+        Customer customer = order.getCustomerId() == null ? null
+                : customerRepository.findById(order.getCustomerId()).orElse(null);
+        BookingDetail detail = bookingDetailRepository.findByBookingId(id).stream().findFirst().orElse(null);
+        Room room = detail == null || detail.getRoomId() == null ? null
+                : roomRepository.findById(detail.getRoomId()).orElse(null);
+        com.votricuong.mayhotel.documents.RoomType roomType = room == null || room.getRoomTypeId() == null
+                ? null : roomTypeRepository.findById(room.getRoomTypeId()).orElse(null);
+        Invoice invoice = invoiceRepository.findByBookingId(id).stream().findFirst().orElse(null);
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("id", order.getId());
+        data.put("status", order.getStatus());
+        data.put("customerName", customer == null ? null : customer.getFullName());
+        data.put("customerPhone", customer == null ? null : customer.getPhone());
+        data.put("customerEmail", customer == null ? null : customer.getEmail());
+        data.put("customerPoints", customer == null ? null : customer.getPoints());
+        data.put("roomName", room == null ? null : room.getName());
+        data.put("roomTypeName", roomType == null ? null : roomType.getName());
+        data.put("expectedIn", order.getExpectedIn());
+        data.put("expectedOut", order.getExpectedOut());
+        data.put("guestCount", order.getGuestCount());
+        data.put("roomPrice", room == null ? null : room.getPrice());
+        data.put("totalAmount", invoice == null ? null : invoice.getTotalAmount());
+        data.put("isPaid", invoice != null && Boolean.TRUE.equals(invoice.getIsPaid()));
+        data.put("notes", order.getNotes());
+        data.put("noShowRiskPercentage", order.getNoShowRiskPercentage());
+        data.put("noShowRiskLevel", order.getNoShowRiskLevel());
+        data.put("autoCancelTime", order.getAutoCancelTime());
+        return data;
     }
 
     @PostMapping("/checkout")
@@ -150,7 +213,6 @@ public class ReceptionistBookingController extends BaseController {
             Date expectedIn = Date.from(ngayNhan.atStartOfDay(ZoneOffset.UTC).toInstant());
             Date expectedOut = Date.from(ngayTra.atStartOfDay(ZoneOffset.UTC).toInstant());
             bookingAvailabilityService.validateStay(expectedIn, expectedOut);
-
             Room room = null;
             if (roomId != null) {
                 Optional<Room> roomOpt = roomRepository.findById(roomId);
@@ -193,12 +255,13 @@ public class ReceptionistBookingController extends BaseController {
             order.setExpectedIn(expectedIn);
             order.setExpectedOut(expectedOut);
             
-            // Luôn đặt trạng thái là Pending để chuyển sang quy trình Làm thủ tục nhận phòng (Check-in - UC05)
-            // Lễ tân sẽ cập nhật trạng thái phòng thực tế tại giao diện Check-in
             order.setStatus("Pending");
             order.setBookingSource("RECEPTION");
+            order.setGuestCount(guestCount);
             order.setRiskAnalysisStatus("PENDING");
-            order.setAutoCancelTime(calculateAutoCancelTime(order));
+            order.setVerifiedGuestCount(0);
+            order.setIsFaceVerified(false);
+            order.setGuestVerifications(new ArrayList<>());
             bookingOrderRepository.save(order);
 
             // Booking Detail
@@ -225,23 +288,25 @@ public class ReceptionistBookingController extends BaseController {
                 invoice.setRoomId(room.getId());
                 long nights = ChronoUnit.DAYS.between(ngayNhan, ngayTra);
                 double unitPrice = room.getPrice() != null ? room.getPrice() : 0.0;
-                invoice.setGrossAmount(unitPrice * nights);
-                invoice.setTotalAmount(unitPrice * nights);
+                com.votricuong.mayhotel.services.OnlineBookingPolicy.PriceBreakdown price =
+                        com.votricuong.mayhotel.services.OnlineBookingPolicy.priceBreakdown(
+                                unitPrice * nights, 0D, 0D, 0D);
+                com.votricuong.mayhotel.services.OnlineBookingPolicy.applyPriceSnapshot(invoice, price);
             }
-            // Luôn gán Reserved để hiển thị ở danh sách chờ Check-in
             invoice.setInvoiceStatus("Reserved");
             invoice.setIsPaid(false);
             invoice.setSurcharge(0.0);
             invoiceRepository.save(invoice);
             noShowPredictionService.analyzeAndSave(order.getId());
 
-            ra.addFlashAttribute("success", "Tạo đơn đặt phòng thành công cho khách " + guestName);
+            ra.addFlashAttribute("success",
+                    "Tạo đơn đặt phòng thành công. Khách cần qua trang nhận phòng để xác thực trước khi check-in.");
 
         } catch (Exception e) {
             ra.addFlashAttribute("error", "Lỗi: " + e.getMessage());
         }
 
-        return "redirect:/receptionist/booking";
+        return "redirect:/receptionist/check-in";
     }
 
     private Date calculateAutoCancelTime(BookingOrder order) {

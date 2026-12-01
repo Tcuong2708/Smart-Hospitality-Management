@@ -15,13 +15,16 @@ public class DepositPaymentService {
     private final InvoiceRepository invoiceRepository;
     private final BookingOrderRepository bookingOrderRepository;
     private final NoShowPredictionService noShowPredictionService;
+    private final PromotionService promotionService;
 
     public DepositPaymentService(InvoiceRepository invoiceRepository,
                                  BookingOrderRepository bookingOrderRepository,
-                                 NoShowPredictionService noShowPredictionService) {
+                                 NoShowPredictionService noShowPredictionService,
+                                 PromotionService promotionService) {
         this.invoiceRepository = invoiceRepository;
         this.bookingOrderRepository = bookingOrderRepository;
         this.noShowPredictionService = noShowPredictionService;
+        this.promotionService = promotionService;
     }
 
     public synchronized boolean confirmDeposit(Invoice invoice, String transactionId, long paidAmount,
@@ -42,6 +45,7 @@ public class DepositPaymentService {
         current.setDepositPaidAt(new Date());
         current.setPayMethod(fullPayment ? "VNPAY_FULL" : "VNPAY_DEPOSIT");
         current.setInvoiceStatus(fullPayment ? "Paid" : "Deposit Paid");
+        current.setPaymentStage(fullPayment ? "PAID" : "DEPOSITED");
         current.setIsPaid(fullPayment);
         appendTransaction(current, transactionId, paidAmount, bankCode, "SUCCESS", responseCode, note);
         invoiceRepository.save(current);
@@ -53,6 +57,10 @@ public class DepositPaymentService {
                 order.setPaymentExpiresAt(null);
                 order.setRiskAnalysisStatus("PENDING");
                 bookingOrderRepository.save(order);
+                // A private voucher is consumed only after VNPay confirms the
+                // deposit/full payment. Failed or abandoned payments keep it usable.
+                promotionService.markPrivatePromotionUsed(current.getPromoId(), order.getCustomerId(),
+                        order.getId(), current.getId());
                 noShowPredictionService.analyzeAndSave(order.getId());
             }
         }
@@ -64,6 +72,7 @@ public class DepositPaymentService {
         Invoice current = invoiceRepository.findById(invoice.getId()).orElse(invoice);
         if (OnlineBookingPolicy.DEPOSIT_PAID.equalsIgnoreCase(current.getDepositStatus())) return;
         current.setDepositStatus(OnlineBookingPolicy.DEPOSIT_FAILED);
+        current.setPaymentStage("PENDING");
         appendTransaction(current, transactionId, amount, bankCode, "FAILED", responseCode, note);
         invoiceRepository.save(current);
     }

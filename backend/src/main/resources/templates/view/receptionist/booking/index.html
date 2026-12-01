@@ -55,8 +55,8 @@
                             <th class="col-center" style="width:100px;">Mã đặt</th>
                             <th>Khách hàng</th>
                             <th class="col-center" style="width:130px;">Phòng</th>
-                            <th class="col-center" style="width:130px;">Check-in</th>
-                            <th class="col-center" style="width:130px;">Check-out</th>
+                            <th class="col-center" style="width:130px;">Ngày nhận phòng</th>
+                            <th class="col-center" style="width:130px;">Ngày trả phòng</th>
                             <th class="col-center" style="width:150px;">Trạng thái</th>
                             <th class="col-center" style="width:170px;">
                                 <i class="bi bi-robot" style="color:var(--gold-hover);margin-right:6px;"></i>AI dự đoán
@@ -85,7 +85,7 @@
                         th:value="${_csrf.token}">
 
                     <div class="adm-modal-head">
-                        <h3><i class="bi bi-calendar-plus"></i> Đặt phòng trực tiếp</h3>
+                        <h3><i class="bi bi-calendar-plus"></i> Thêm đặt phòng</h3>
                         <button type="button" class="adm-modal-close" data-adm-close>
                             <i class="bi bi-x-lg"></i>
                         </button>
@@ -102,20 +102,20 @@
                             <div class="adm-booking-step-body">
                                 <div class="adm-form-row" style="grid-template-columns:1fr 1fr 1fr;">
                                     <div class="adm-field">
-                                        <label>Check-in <span class="req">*</span></label>
+                                        <label>Ngày nhận phòng <span class="req">*</span></label>
                                         <input type="date" name="ngayNhan" id="db-checkin" required>
                                     </div>
                                     <div class="adm-field">
-                                        <label>Check-out <span class="req">*</span></label>
+                                        <label>Ngày trả phòng <span class="req">*</span></label>
                                         <input type="date" name="ngayTra" id="db-checkout" required>
                                     </div>
                                     <div class="adm-field">
                                         <label>Loại phòng</label>
                                         <select id="db-room-type">
                                             <option value="">Tất cả loại phòng</option>
-                                            <option value="Standard">Standard</option>
-                                            <option value="Deluxe">Deluxe</option>
-                                            <option value="Suite">Suite</option>
+                                            <option th:each="type : ${roomTypes}"
+                                                th:value="${type.id}"
+                                                th:text="${type.name}">Loại phòng</option>
                                         </select>
                                     </div>
                                 </div>
@@ -143,23 +143,6 @@
                             </div>
                             <div class="adm-booking-step-body">
 
-                                <div class="adm-cccd-row">
-                                    <div class="adm-field">
-                                        <label>CCCD / Passport <span class="req">*</span></label>
-                                        <input type="text" id="db-cccd"
-                                            placeholder="Nhập CCCD để tự động điền thông tin khách cũ">
-                                    </div>
-                                    <div class="adm-cccd-actions">
-                                        <button type="button" class="adm-btn adm-btn-outline" id="btn-check-customer">
-                                            <i class="bi bi-search"></i> Tra cứu
-                                        </button>
-                                        <button type="button" class="adm-btn adm-btn-primary" id="btn-nfc-scan"
-                                            title="Quét CCCD qua NFC">
-                                            <i class="bi bi-wifi"></i> NFC
-                                        </button>
-                                    </div>
-                                </div>
-
                                 <div class="adm-form-row">
                                     <div class="adm-field">
                                         <label>Họ và tên <span class="req">*</span></label>
@@ -181,6 +164,11 @@
                                     <div class="adm-field"></div>
                                 </div>
 
+                                <div class="adm-alert adm-alert-info" style="margin-top:16px;">
+                                    <i class="bi bi-shield-check"></i>
+                                    <span>Đơn đặt trực tiếp vẫn phải qua trang nhận phòng để xác thực CCCD/khuôn mặt như đơn online và chatbot.</span>
+                                </div>
+
                             </div>
                         </div>
 
@@ -189,7 +177,7 @@
                     <div class="adm-modal-foot">
                         <button type="button" class="adm-btn adm-btn-outline" data-adm-close>Hủy</button>
                         <button type="submit" class="adm-btn adm-btn-gold" id="btn-confirm-booking">
-                            <i class="bi bi-check-circle"></i> Xác nhận đặt phòng
+                            <i class="bi bi-check-circle"></i> Lưu đơn đặt phòng
                         </button>
                     </div>
                 </form>
