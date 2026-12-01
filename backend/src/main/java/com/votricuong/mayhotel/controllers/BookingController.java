@@ -878,7 +878,7 @@ public class BookingController extends BaseController {
 
     // 8. SUCCESS
     @GetMapping("/success")
-    public String success(Model model) {
+    public String success(Model model, HttpSession session) {
         setPageTitle(model, "Đặt phòng thành công");
 
         Object rawId = model.asMap().get("successBookingId");
@@ -895,31 +895,38 @@ public class BookingController extends BaseController {
 
         if (bookingId != null) {
             final Long resolvedBookingId = bookingId;
-            bookingOrderRepository.findById(resolvedBookingId).ifPresent(order -> {
-                model.addAttribute("order", order);
-                model.addAttribute("maDatPhong", order.getId());
+            com.votricuong.mayhotel.documents.BookingOrder order =
+                    bookingOrderRepository.findById(resolvedBookingId).orElse(null);
+            if (order == null) return "redirect:/";
+            if (session.getAttribute("user") == null
+                    && !"CHATBOT".equalsIgnoreCase(order.getBookingSource())) {
+                return "redirect:/";
+            }
+            model.addAttribute("order", order);
+            model.addAttribute("maDatPhong", order.getId());
 
-                List<Invoice> invoices = invoiceRepository.findByBookingId(resolvedBookingId);
-                model.addAttribute("hoaDon", invoices != null && !invoices.isEmpty() ? invoices.get(0) : null);
+            List<Invoice> invoices = invoiceRepository.findByBookingId(resolvedBookingId);
+            model.addAttribute("hoaDon", invoices != null && !invoices.isEmpty() ? invoices.get(0) : null);
 
-                List<com.votricuong.mayhotel.documents.BookingDetail> details =
-                        bookingDetailRepository.findByBookingId(resolvedBookingId);
-                if (details != null) {
-                    details.stream().filter(detail -> detail.getRoomId() != null).findFirst().ifPresent(detail ->
-                        roomRepository.findById(detail.getRoomId()).ifPresent(room -> {
-                            model.addAttribute("phong", room);
-                            if (room.getRoomTypeId() != null) {
-                                roomTypeRepository.findById(room.getRoomTypeId())
-                                        .ifPresent(type -> model.addAttribute("loaiPhong", type));
-                            }
-                        })
-                    );
-                }
+            List<com.votricuong.mayhotel.documents.BookingDetail> details =
+                    bookingDetailRepository.findByBookingId(resolvedBookingId);
+            if (details != null) {
+                details.stream().filter(detail -> detail.getRoomId() != null).findFirst().ifPresent(detail ->
+                    roomRepository.findById(detail.getRoomId()).ifPresent(room -> {
+                        model.addAttribute("phong", room);
+                        if (room.getRoomTypeId() != null) {
+                            roomTypeRepository.findById(room.getRoomTypeId())
+                                    .ifPresent(type -> model.addAttribute("loaiPhong", type));
+                        }
+                    })
+                );
+            }
 
-                model.addAttribute("soDem", calculateNights(order));
-                customerRepository.findById(order.getCustomerId())
-                        .ifPresent(customer -> model.addAttribute("customer", customer));
-            });
+            model.addAttribute("soDem", calculateNights(order));
+            customerRepository.findById(order.getCustomerId())
+                    .ifPresent(customer -> model.addAttribute("customer", customer));
+        } else if (session.getAttribute("user") == null) {
+            return "redirect:/";
         }
         return "view/booking/success";
     }

@@ -17,6 +17,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.support.RequestContextUtils;
 import org.springframework.web.servlet.FlashMap;
+import java.util.Map;
 
 @Component
 public class AuthInterceptor implements HandlerInterceptor {
@@ -44,6 +45,12 @@ public class AuthInterceptor implements HandlerInterceptor {
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
             throws Exception {
         String uri = request.getRequestURI();
+        if ("/booking/success".equals(uri)) {
+            Map<String, ?> flashAttributes = RequestContextUtils.getInputFlashMap(request);
+            if (flashAttributes != null && flashAttributes.containsKey("successBookingId")) {
+                return true;
+            }
+        }
         if (uri.startsWith("/css/") || uri.startsWith("/js/") || uri.startsWith("/images/")
                 || uri.startsWith("/frontend/") || uri.startsWith("/account/")
                 || uri.equals("/") || uri.equals("/info") || uri.startsWith("/rooms")
@@ -81,8 +88,10 @@ public class AuthInterceptor implements HandlerInterceptor {
             rememberMeService.writeCookie(response, rememberToken, request.isSecure());
         }
         request.setAttribute("authenticatedUserId", user.getId());
-        request.setAttribute("staffNotifications", notificationService.getLatestByUser(user.getId()));
-        request.setAttribute("staffUnreadCount", notificationService.countUnreadByUser(user.getId()));
+        if (!uri.startsWith("/api/") && "GET".equalsIgnoreCase(request.getMethod())) {
+            request.setAttribute("staffNotifications", notificationService.getLatestByUser(user.getId()));
+            request.setAttribute("staffUnreadCount", notificationService.countUnreadByUser(user.getId()));
+        }
 
         if (permissionCode != null) {
             if (!permissionService.hasPermission(user, permissionCode)) {
@@ -142,7 +151,7 @@ public class AuthInterceptor implements HandlerInterceptor {
                 case "DELETE", "GET" -> "Xóa";
                 default -> "Thay đổi";
             };
-            notificationService.createForUser(actorId, "SYSTEM_CHANGE",
+            notificationService.createForUserAsync(actorId, "SYSTEM_CHANGE",
                     "Hoạt động hệ thống", action + " dữ liệu tại " + uri, uri);
         } catch (RuntimeException ex) {
             log.warn("Không lưu được thông báo thay đổi hệ thống cho userId={}: {}",

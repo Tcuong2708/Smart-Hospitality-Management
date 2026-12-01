@@ -141,7 +141,7 @@ public class RoleAdminController extends BaseController {
                     ? "Quyền chức năng của vai trò đã được cập nhật bởi " + actor.getUsername()
                     : "Một số quyền chức năng đã bị thu hồi bởi " + actor.getUsername() + ". Vui lòng tải lại ứng dụng.";
             userService.getAllUsers().stream().filter(u -> Objects.equals(u.getRoleId(), roleId)).forEach(u ->
-                    notificationService.createForUser(u.getId(), "PERMISSION_CHANGED",
+                    notificationService.createForUserAsync(u.getId(), "PERMISSION_CHANGED",
                             "Quyền truy cập đã thay đổi", message, "/"));
         }
         redirect.addFlashAttribute("success", "Đã cập nhật " + changed + " quyền cho vai trò");
