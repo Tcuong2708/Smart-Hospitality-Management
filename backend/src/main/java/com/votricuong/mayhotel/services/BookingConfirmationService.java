@@ -23,6 +23,7 @@ import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.springframework.stereotype.Service;
 
+import java.awt.Color;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -30,9 +31,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.Normalizer;
 import java.text.NumberFormat;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -42,7 +43,17 @@ import java.util.Optional;
 public class BookingConfirmationService {
     private static final ZoneId HOTEL_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+    private static final DateTimeFormatter ISSUE_DATE_FORMAT = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
     private static final NumberFormat MONEY_FORMAT = NumberFormat.getNumberInstance(Locale.forLanguageTag("vi-VN"));
+    private static final Color NAVY = new Color(24, 48, 74);
+    private static final Color MUTED = new Color(105, 117, 130);
+    private static final Color SOFT_TEXT = new Color(76, 88, 101);
+    private static final Color BORDER = new Color(216, 222, 229);
+    private static final Color CREAM = new Color(247, 245, 239);
+    private static final Color GOLD = new Color(178, 139, 34);
+    private static final Color GREEN = new Color(22, 131, 72);
+    private static final float PAGE_WIDTH = PDRectangle.A4.getWidth();
+    private static final float PAGE_HEIGHT = PDRectangle.A4.getHeight();
 
     private final BookingOrderRepository bookingOrderRepository;
     private final BookingDetailRepository bookingDetailRepository;
@@ -117,52 +128,194 @@ public class BookingConfirmationService {
         Room room = findRoom(order, invoice);
         String name = customer != null && hasText(customer.getFullName())
                 ? customer.getFullName() : invoice.getGuestName();
-        String email = resolveEmail(customer, invoice);
+        String phone = customer != null && hasText(customer.getPhone())
+                ? customer.getPhone() : invoice.getPhone();
         String checkIn = formatDate(invoice.getCheckInDate() == null
                 ? order.getExpectedIn() : invoice.getCheckInDate());
         String checkOut = formatDate(invoice.getCheckOutDate() == null
                 ? order.getExpectedOut() : invoice.getCheckOutDate());
-        List<String> lines = new ArrayList<>();
-        lines.add("MAY HOTEL - HOA DON DAT PHONG");
-        lines.add("Ma hoa don: " + invoice.getId());
-        lines.add("Ma dat phong: " + order.getId());
-        lines.add("Khach hang: " + safe(name));
-        lines.add("Email: " + safe(email));
-        lines.add("Dien thoai: " + safe(customer != null ? customer.getPhone() : invoice.getPhone()));
-        lines.add("Phong: " + (room == null ? "Chua xep phong" : safe(room.getName())));
-        lines.add("Nhan phong: " + checkIn + "    Tra phong: " + checkOut);
-        lines.add("Tam tinh: " + money(invoice.getSubtotal() == null
-                ? invoice.getTotalAmount() : invoice.getSubtotal()) + " VND");
-        lines.add("Giam gia: " + money(invoice.getDiscountAmount()) + " VND");
-        lines.add("Thue VAT: " + money(invoice.getTaxAmount()) + " VND");
-        lines.add("Tong tien: " + money(invoice.getTotalAmount()) + " VND");
-        lines.add("Da thanh toan: " + money(invoice.getDepositPaidAmount()) + " VND");
-        lines.add("Con lai: " + money(invoice.getRemainingAmount()) + " VND");
-        lines.add("Phuong thuc: " + safe(invoice.getPayMethod()));
-        lines.add("Trang thai: " + safe(invoice.getInvoiceStatus()));
-        lines.add("Cam on quy khach da lua chon MAY HOTEL.");
-
         try (PDDocument document = new PDDocument(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-            PDFont font = loadFont(document);
-            boolean unicodeFont = font != null;
-            if (!unicodeFont) font = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
+            PdfFonts fonts = loadFonts(document);
             PDPage page = new PDPage(PDRectangle.A4);
             document.addPage(page);
             try (PDPageContentStream stream = new PDPageContentStream(document, page)) {
-                float y = page.getMediaBox().getHeight() - 60;
-                for (int index = 0; index < lines.size(); index++) {
-                    stream.beginText();
-                    stream.setFont(font, index == 0 ? 16 : 11);
-                    stream.newLineAtOffset(52, y);
-                    String text = unicodeFont ? lines.get(index) : toAscii(lines.get(index));
-                    stream.showText(text);
-                    stream.endText();
-                    y -= index == 0 ? 34 : 24;
-                }
+                drawInvoice(stream, fonts, order, invoice, room, name, phone, checkIn, checkOut);
             }
             document.save(output);
             return output.toByteArray();
         }
+    }
+
+    private void drawInvoice(PDPageContentStream stream, PdfFonts fonts, BookingOrder order, Invoice invoice,
+                            Room room, String name, String phone, String checkIn,
+                            String checkOut) throws IOException {
+        float left = 44;
+        float right = PAGE_WIDTH - 44;
+        float contentWidth = right - left;
+
+        drawText(stream, fonts.bold(), "MAY HOTEL", left, 54, 22, NAVY, false);
+        drawText(stream, fonts.regular(), "CN1: 140 Lê Trọng Tấn, TP. HCM", left, 78, 8.5f, MUTED, false);
+        drawText(stream, fonts.regular(), "CN2: 86 Tân Hòa Đông, Q.6, TP. HCM", left, 92, 8.5f, MUTED, false);
+        drawText(stream, fonts.regular(), "Hotline: 1800 9327 · Email: MayHotel.hotel@gmail.com",
+                left, 106, 8.5f, MUTED, false);
+
+        drawText(stream, fonts.bold(), "HÓA ĐƠN GTGT", right, 58, 18, NAVY, true);
+        drawText(stream, fonts.bold(), "#HD-" + invoice.getId(), right, 84, 11,
+                new Color(173, 57, 57), true);
+        String issueDate = ISSUE_DATE_FORMAT.format(LocalDateTime.now(HOTEL_ZONE));
+        drawText(stream, fonts.regular(), "Ngày xuất: " + issueDate, right, 103, 8.5f, MUTED, true);
+        drawLine(stream, left, 125, right, 125, NAVY, 2);
+
+        drawText(stream, fonts.bold(), "KHÁCH HÀNG", left, 153, 8.5f, NAVY, false);
+        drawLine(stream, left, 160, left + 205, 160, BORDER, 0.7f);
+        drawText(stream, fonts.bold(), fitText(safe(name), fonts.bold(), 195, 12),
+                left, 181, 12, NAVY, false);
+        drawText(stream, fonts.regular(), "SĐT: " + safe(phone), left, 199, 9.5f, SOFT_TEXT, false);
+        drawText(stream, fonts.regular(), "Địa chỉ: Việt Nam", left, 216, 9.5f, SOFT_TEXT, false);
+
+        drawText(stream, fonts.bold(), "THÔNG TIN LƯU TRÚ", right, 153, 8.5f, NAVY, true);
+        drawLine(stream, right - 205, 160, right, 160, BORDER, 0.7f);
+        drawText(stream, fonts.regular(), "Nhận phòng:", right - 104, 181, 9.5f, SOFT_TEXT, false);
+        drawText(stream, fonts.bold(), checkIn, right, 181, 9.5f, NAVY, true);
+        drawText(stream, fonts.regular(), "Trả phòng:", right - 104, 199, 9.5f, SOFT_TEXT, false);
+        drawText(stream, fonts.bold(), checkOut, right, 199, 9.5f, NAVY, true);
+        long nights = calculateNights(invoice, order);
+        drawText(stream, fonts.regular(), "(" + nights + " đêm)", right, 217, 8.5f, new Color(53, 111, 158), true);
+        drawLine(stream, left, 237, right, 237, BORDER, 0.8f);
+
+        drawText(stream, fonts.bold(), "I. TIỀN PHÒNG LƯU TRÚ", left, 263, 9.5f, NAVY, false);
+        float tableTop = 280;
+        float headerHeight = 28;
+        float rowHeight = 37;
+        float[] columns = {left, left + 205, left + 275, left + 345, left + 443, right};
+        drawRect(stream, left, tableTop, contentWidth, headerHeight, CREAM, BORDER, 0.8f);
+        drawRect(stream, left, tableTop + headerHeight, contentWidth, rowHeight, Color.WHITE, BORDER, 0.8f);
+        drawText(stream, fonts.bold(), "TÊN PHÒNG ĐẶT", columns[0] + 9, tableTop + 18, 7.3f, NAVY, false);
+        drawCenteredText(stream, fonts.bold(), "SL", (columns[1] + columns[2]) / 2,
+                tableTop + 18, 7.3f, NAVY);
+        drawCenteredText(stream, fonts.bold(), "ĐÊM", (columns[2] + columns[3]) / 2,
+                tableTop + 18, 7.3f, NAVY);
+        drawText(stream, fonts.bold(), "ĐƠN GIÁ / ĐÊM", columns[4] - 8, tableTop + 18, 7.3f, NAVY, true);
+        drawText(stream, fonts.bold(), "THÀNH TIỀN", right - 8, tableTop + 18, 7.3f, NAVY, true);
+        for (int index = 1; index < columns.length - 1; index++) {
+            drawLine(stream, columns[index], tableTop, columns[index], tableTop + headerHeight + rowHeight, BORDER, 0.5f);
+        }
+
+        double subtotal = amount(invoice.getSubtotal(), amount(invoice.getTotalAmount(), 0D));
+        double unitPrice = subtotal / nights;
+        drawText(stream, fonts.bold(), fitText(room == null ? "Chưa chọn phòng" : safe(room.getName()),
+                        fonts.bold(), columns[1] - columns[0] - 18, 8.5f),
+                columns[0] + 9, tableTop + headerHeight + 23, 8.5f, NAVY, false);
+        drawCenteredText(stream, fonts.regular(), "1", (columns[1] + columns[2]) / 2,
+                tableTop + headerHeight + 23, 8.5f, SOFT_TEXT);
+        drawCenteredText(stream, fonts.regular(), Long.toString(nights), (columns[2] + columns[3]) / 2,
+                tableTop + headerHeight + 23, 8.5f, SOFT_TEXT);
+        drawText(stream, fonts.bold(), money(unitPrice) + " đ", columns[4] - 8,
+                tableTop + headerHeight + 23, 8.2f, NAVY, true);
+        drawText(stream, fonts.bold(), money(subtotal) + " đ", right - 8,
+                tableTop + headerHeight + 23, 8.2f, NAVY, true);
+
+        float totalTop = tableTop + headerHeight + rowHeight + 30;
+        drawLine(stream, left, totalTop, right, totalTop, NAVY, 1.5f);
+        drawText(stream, fonts.regular(), "Cảm ơn quý khách đã tin tưởng chọn May Hotel Luxury!",
+                left, totalTop + 27, 8.5f, MUTED, false);
+
+        float labelX = right - 218;
+        float valueX = right - 8;
+        float totalY = totalTop + 19;
+        drawTotalRow(stream, fonts, "Tạm tính", money(subtotal) + " đ", labelX, valueX, totalY, SOFT_TEXT, NAVY);
+        totalY += 17;
+        double discount = amount(invoice.getDiscountAmount(), 0D);
+        if (discount > 0) {
+            String promotion = hasText(invoice.getPromotionCode())
+                    ? "Khuyến mãi (" + invoice.getPromotionCode() + ")" : "Khuyến mãi và điểm";
+            drawTotalRow(stream, fonts, promotion, "- " + money(discount) + " đ",
+                    labelX, valueX, totalY, GREEN, GREEN);
+            totalY += 17;
+        }
+        double taxable = amount(invoice.getTaxableAmount(), Math.max(0, subtotal - discount));
+        drawTotalRow(stream, fonts, "Thành tiền trước thuế", money(taxable) + " đ",
+                labelX, valueX, totalY, SOFT_TEXT, NAVY);
+        totalY += 17;
+        drawTotalRow(stream, fonts, "Thuế GTGT (10%)",
+                money(amount(invoice.getTaxAmount(), 0D)) + " đ",
+                labelX, valueX, totalY, SOFT_TEXT, NAVY);
+        totalY += 24;
+        drawText(stream, fonts.bold(), "TỔNG THANH TOÁN", valueX, totalY, 8.5f, NAVY, true);
+        totalY += 28;
+        drawText(stream, fonts.bold(), money(amount(invoice.getTotalAmount(), subtotal)) + " đ",
+                valueX, totalY, 19, GOLD, true);
+
+        float signatureTop = Math.max(totalTop + 150, totalY + 45);
+        drawCenteredText(stream, fonts.bold(), "Khách hàng", left + 127, signatureTop, 9.5f, NAVY);
+        drawCenteredText(stream, fonts.regular(), "(Ký, ghi rõ họ tên)",
+                left + 127, signatureTop + 17, 8, MUTED);
+        drawCenteredText(stream, fonts.bold(), "Nhân viên thu ngân", right - 127, signatureTop, 9.5f, NAVY);
+        drawCenteredText(stream, fonts.regular(), "(Ký, đóng dấu)",
+                right - 127, signatureTop + 17, 8, MUTED);
+        drawLine(stream, left + 28, signatureTop + 67, left + 182, signatureTop + 67, BORDER, 0.7f);
+        drawLine(stream, right - 182, signatureTop + 67, right - 28, signatureTop + 67, BORDER, 0.7f);
+    }
+
+    private void drawTotalRow(PDPageContentStream stream, PdfFonts fonts, String label, String value,
+                              float labelX, float valueX, float top, Color labelColor,
+                              Color valueColor) throws IOException {
+        drawText(stream, fonts.regular(), label, labelX, top, 8.5f, labelColor, false);
+        drawText(stream, fonts.bold(), value, valueX, top, 8.5f, valueColor, true);
+    }
+
+    private void drawCenteredText(PDPageContentStream stream, PDFont font, String value, float centerX,
+                                  float top, float fontSize, Color color) throws IOException {
+        String text = supportsUnicode(font) ? value : toAscii(value);
+        float x = centerX - font.getStringWidth(text) / 2000f * fontSize;
+        drawText(stream, font, value, x, top, fontSize, color, false);
+    }
+
+    private void drawText(PDPageContentStream stream, PDFont font, String value, float x, float top,
+                          float fontSize, Color color, boolean rightAligned) throws IOException {
+        String text = supportsUnicode(font) ? value : toAscii(value);
+        float drawX = x;
+        if (rightAligned) {
+            drawX -= font.getStringWidth(text) / 1000f * fontSize;
+        }
+        stream.beginText();
+        stream.setNonStrokingColor(color);
+        stream.setFont(font, fontSize);
+        stream.newLineAtOffset(drawX, PAGE_HEIGHT - top - fontSize);
+        stream.showText(text);
+        stream.endText();
+    }
+
+    private boolean supportsUnicode(PDFont font) {
+        return !(font instanceof PDType1Font);
+    }
+
+    private String fitText(String value, PDFont font, float maxWidth, float fontSize) throws IOException {
+        String text = supportsUnicode(font) ? value : toAscii(value);
+        if (font.getStringWidth(text) / 1000f * fontSize <= maxWidth) return value;
+        String shortened = text;
+        while (!shortened.isEmpty() && font.getStringWidth(shortened + "...") / 1000f * fontSize > maxWidth) {
+            shortened = shortened.substring(0, shortened.length() - 1);
+        }
+        return shortened + "...";
+    }
+
+    private void drawLine(PDPageContentStream stream, float x1, float top1, float x2, float top2,
+                          Color color, float width) throws IOException {
+        stream.setStrokingColor(color);
+        stream.setLineWidth(width);
+        stream.moveTo(x1, PAGE_HEIGHT - top1);
+        stream.lineTo(x2, PAGE_HEIGHT - top2);
+        stream.stroke();
+    }
+
+    private void drawRect(PDPageContentStream stream, float x, float top, float width, float height,
+                          Color fill, Color border, float borderWidth) throws IOException {
+        stream.setNonStrokingColor(fill);
+        stream.setStrokingColor(border);
+        stream.setLineWidth(borderWidth);
+        stream.addRect(x, PAGE_HEIGHT - top - height, width, height);
+        stream.fillAndStroke();
     }
 
     private Room findRoom(BookingOrder order, Invoice invoice) {
@@ -179,20 +332,30 @@ public class BookingConfirmationService {
                 .orElse(null);
     }
 
-    private PDFont loadFont(PDDocument document) {
-        List<Path> paths = List.of(
-                Path.of("C:/Windows/Fonts/arial.ttf"),
-                Path.of("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
-                Path.of("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"));
-        for (Path path : paths) {
-            if (!Files.isRegularFile(path)) continue;
-            try (InputStream input = Files.newInputStream(path)) {
-                return PDType0Font.load(document, input);
+    private PdfFonts loadFonts(PDDocument document) {
+        List<Path[]> fontPairs = List.of(
+                new Path[]{Path.of("C:/Windows/Fonts/arial.ttf"), Path.of("C:/Windows/Fonts/arialbd.ttf")},
+                new Path[]{Path.of("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+                        Path.of("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")},
+                new Path[]{Path.of("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"),
+                        Path.of("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf")});
+        for (Path[] pair : fontPairs) {
+            if (!Files.isRegularFile(pair[0])) continue;
+            try (InputStream regularStream = Files.newInputStream(pair[0])) {
+                PDFont regular = PDType0Font.load(document, regularStream);
+                PDFont bold = regular;
+                if (Files.isRegularFile(pair[1])) {
+                    try (InputStream boldStream = Files.newInputStream(pair[1])) {
+                        bold = PDType0Font.load(document, boldStream);
+                    }
+                }
+                return new PdfFonts(regular, bold);
             } catch (IOException exception) {
-                log.debug("Không thể tải font PDF tại {}", path, exception);
+                log.debug("Không thể tải font hóa đơn tại {}", pair[0], exception);
             }
         }
-        return null;
+        return new PdfFonts(new PDType1Font(Standard14Fonts.FontName.HELVETICA),
+                new PDType1Font(Standard14Fonts.FontName.HELVETICA_BOLD));
     }
 
     private String toAscii(String value) {
@@ -211,11 +374,28 @@ public class BookingConfirmationService {
         return MONEY_FORMAT.format(amount == null ? 0 : amount.longValue());
     }
 
+    private double amount(Number value, double fallback) {
+        return value == null ? fallback : value.doubleValue();
+    }
+
+    private long calculateNights(Invoice invoice, BookingOrder order) {
+        java.util.Date checkIn = invoice.getCheckInDate() == null ? order.getExpectedIn() : invoice.getCheckInDate();
+        java.util.Date checkOut = invoice.getCheckOutDate() == null ? order.getExpectedOut() : invoice.getCheckOutDate();
+        if (checkIn == null || checkOut == null) return 1;
+        long nights = java.time.temporal.ChronoUnit.DAYS.between(
+                checkIn.toInstant().atZone(HOTEL_ZONE).toLocalDate(),
+                checkOut.toInstant().atZone(HOTEL_ZONE).toLocalDate());
+        return Math.max(nights, 1);
+    }
+
     private String safe(String value) {
         return hasText(value) ? value : "Chua cap nhat";
     }
 
     private boolean hasText(String value) {
         return value != null && !value.isBlank();
+    }
+
+    private record PdfFonts(PDFont regular, PDFont bold) {
     }
 }
