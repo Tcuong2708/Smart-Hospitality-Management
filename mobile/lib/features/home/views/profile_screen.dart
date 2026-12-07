@@ -339,8 +339,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 Icons.logout,
                                 lang.translate('logout'),
                                 color: Colors.red,
-                                onTap: () {
-                                  AuthStateService().logout();
+                                onTap: () async {
+                                  await AuthStateService().logout();
+                                  if (!context.mounted) return;
                                   _showCustomSnackBar(
                                     lang.translate('logged_out_msg'),
                                     Colors.blue,

@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.stereotype.Controller;
 
 import java.util.LinkedHashMap;
+import java.util.Set;
 import java.util.List;
 import java.util.Map;
 
@@ -109,9 +110,13 @@ public class PromotionManagementController extends BaseController {
 
     @GetMapping("/api/customers")
     @ResponseBody
-    public ResponseEntity<?> customers(@RequestParam(required = false) String q, HttpSession session) {
+    public ResponseEntity<?> customers(@RequestParam(required = false) String q,
+                                       @RequestParam(required = false) Long promotionId,
+                                       HttpSession session) {
         if (!isManager(session)) return forbidden();
         String keyword = q == null ? "" : q.trim().toLowerCase(java.util.Locale.ROOT);
+        Set<Long> sentCustomerIds = promotionId == null ? Set.of()
+                : promotionService.getAssignedCustomerIds(promotionId);
         return ResponseEntity.ok(customerRepository.findAll().stream()
                 .filter(customer -> keyword.isEmpty()
                         || contains(customer.getFullName(), keyword)
@@ -123,6 +128,7 @@ public class PromotionManagementController extends BaseController {
                     item.put("name", customer.getFullName() == null ? "—" : customer.getFullName());
                     item.put("phone", customer.getPhone() == null ? "" : customer.getPhone());
                     item.put("points", customer.getPoints() == null ? 0 : customer.getPoints());
+                    item.put("promotionAlreadySent", sentCustomerIds.contains(customer.getId()));
                     return item;
                 }).limit(200).toList());
     }
@@ -139,8 +145,13 @@ public class PromotionManagementController extends BaseController {
         try {
             List<Long> customerIds = values.stream().filter(Number.class::isInstance)
                     .map(Number.class::cast).map(Number::longValue).toList();
-            int sent = promotionService.sendToCustomers(id, customerIds);
-            return ResponseEntity.ok(Map.of("success", true, "sent", sent));
+            PromotionService.SendResult result = promotionService.sendToCustomers(id, customerIds);
+            String message = result.alreadySent() > 0
+                    ? "Đã gửi mới cho " + result.sent() + " khách; bỏ qua "
+                            + result.alreadySent() + " khách đã nhận mã trước đó."
+                    : "Đã gửi cho " + result.sent() + " khách.";
+            return ResponseEntity.ok(Map.of("success", true, "sent", result.sent(),
+                    "alreadySent", result.alreadySent(), "message", message));
         } catch (IllegalArgumentException ex) {
             return ResponseEntity.badRequest().body(Map.of("message", ex.getMessage()));
         }

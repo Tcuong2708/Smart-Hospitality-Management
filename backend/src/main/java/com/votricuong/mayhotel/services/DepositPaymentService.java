@@ -61,8 +61,8 @@ public class DepositPaymentService {
                 order.setPaymentExpiresAt(null);
                 order.setRiskAnalysisStatus("PENDING");
                 bookingOrderRepository.save(order);
-                // A private voucher is consumed only after VNPay confirms the
-                // deposit/full payment. Failed or abandoned payments keep it usable.
+                // Keep consumption idempotent for invoices created before vouchers
+                // were consumed as soon as the booking was created.
                 promotionService.markPrivatePromotionUsed(current.getPromoId(), order.getCustomerId(),
                         order.getId(), current.getId());
                 noShowPredictionService.analyzeAndSave(order.getId());

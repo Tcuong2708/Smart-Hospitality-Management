@@ -88,6 +88,11 @@ class HotelApiClient {
     await _secureStorage.delete(key: _tokenKey);
   }
 
+  Future<bool> hasAccessToken() async {
+    final token = _accessToken ?? await _secureStorage.read(key: _tokenKey);
+    return token != null && token.isNotEmpty;
+  }
+
   void _logDuration(
     RequestOptions options,
     int? statusCode, {

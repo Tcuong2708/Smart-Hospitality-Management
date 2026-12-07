@@ -160,8 +160,11 @@ public class MobileApiController {
                     // Keep the legacy field so installed app versions continue to work.
                     int legacyRole = databaseRoleId == 1L ? 1 : databaseRoleId == 3L ? 2 : 3;
                     data.put("role", legacyRole);
-                    data.put("accessToken", mobileTokenService.issue(user));
-                    data.put("expiresIn", com.votricuong.mayhotel.services.MobileTokenService.EXPIRES_IN_SECONDS);
+                    boolean rememberMe = Boolean.parseBoolean(credentials.get("rememberMe"));
+                    data.put("accessToken", mobileTokenService.issue(user, rememberMe));
+                    data.put("expiresIn", rememberMe
+                            ? com.votricuong.mayhotel.services.MobileTokenService.REMEMBERED_EXPIRES_IN_SECONDS
+                            : com.votricuong.mayhotel.services.MobileTokenService.EXPIRES_IN_SECONDS);
                     
                     return ResponseEntity.ok(data);
                 }
@@ -185,8 +188,11 @@ public class MobileApiController {
             data.put("role", (roleId == 1L || roleId == 8L) ? 1 : roleId == 3L ? 2 : 3);
             data.put("roleId", roleId);
             data.put("roleCode", user.getRole());
-            data.put("accessToken", mobileTokenService.issue(user));
-            data.put("expiresIn", com.votricuong.mayhotel.services.MobileTokenService.EXPIRES_IN_SECONDS);
+            boolean rememberMe = Boolean.parseBoolean(payload.get("rememberMe"));
+            data.put("accessToken", mobileTokenService.issue(user, rememberMe));
+            data.put("expiresIn", rememberMe
+                    ? com.votricuong.mayhotel.services.MobileTokenService.REMEMBERED_EXPIRES_IN_SECONDS
+                    : com.votricuong.mayhotel.services.MobileTokenService.EXPIRES_IN_SECONDS);
             return ResponseEntity.ok(data);
         } catch (Exception exception) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
@@ -482,6 +488,14 @@ public class MobileApiController {
     }
     @GetMapping("/services")
     public ResponseEntity<ApiResponse<List<Service>>> getServices() {
+        return ResponseEntity.ok(ApiResponse.success("Thành công", serviceRepository.findAll()));
+    }
+
+    @GetMapping("/service-staff/services")
+    public ResponseEntity<?> getServiceStaffServices(
+            @RequestHeader(value = "Authorization", required = false) String authorization) {
+        ResponseEntity<?> denied = requireServiceStaff(authorization);
+        if (denied != null) return denied;
         return ResponseEntity.ok(ApiResponse.success("Thành công", serviceRepository.findAll()));
     }
 

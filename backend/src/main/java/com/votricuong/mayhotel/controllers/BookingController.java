@@ -497,14 +497,17 @@ public class BookingController extends BaseController {
             Long voucherCustomerId = voucherUser == null ? null
                     : customerRepository.findFirstByUserIdOrderByIdAsc(voucherUser.getId())
                     .map(com.votricuong.mayhotel.documents.Customer::getId).orElse(null);
-            com.votricuong.mayhotel.services.PromotionService.Quote promotionQuote = promotionService.bestQuote(
+            com.votricuong.mayhotel.services.PromotionService.CheckoutQuote checkoutQuote =
+                    promotionService.quoteForCheckout(
                     roomGrossTotal, soLuongDat, currentBooking.getGuestCount(),
                     (int) currentBooking.getSoDem(), new Date(), requestedIn,
                     maLoai, voucherCode, voucherCustomerId);
-            if (voucherCode != null && !voucherCode.isBlank() && promotionQuote.promotion() == null) {
+            if (voucherCode != null && !voucherCode.isBlank() && !checkoutQuote.voucherValid()) {
                 redirectAttributes.addFlashAttribute("error", "Mã voucher không hợp lệ hoặc không đủ điều kiện.");
                 return "redirect:/booking/checkout";
             }
+            com.votricuong.mayhotel.services.PromotionService.Quote promotionQuote =
+                    checkoutQuote.selected();
             
             User sessionUser = (User) session.getAttribute("user");
             // Tài khoản đăng nhập là nguồn liên kết chính; chỉ dùng số điện thoại
@@ -670,6 +673,8 @@ public class BookingController extends BaseController {
             invoice.setPointsDiscount(pointsDiscount);
             invoice.setLoyaltyFinalized(false);
             invoiceRepository.save(invoice);
+            promotionService.markPrivatePromotionUsed(invoice.getPromoId(), customer.getId(),
+                    generatedMaHD, invoice.getId());
             if (payAtHotel) {
                 bookingConfirmationService.sendForBooking(generatedMaHD);
                 noShowPredictionService.analyzeAndSave(generatedMaHD);

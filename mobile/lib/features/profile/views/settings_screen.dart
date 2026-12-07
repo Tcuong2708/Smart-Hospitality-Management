@@ -166,7 +166,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final bool success = await _apiService.deleteAccount(widget.username);
       if (success && mounted) {
         _showSuccessSnackBar("Tài khoản đã được xóa hoàn toàn.");
-        AuthStateService().logout();
+        await AuthStateService().logout();
+        if (!mounted) return;
         Navigator.pop(context);
       }
     } catch (e) {

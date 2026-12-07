@@ -59,11 +59,14 @@ class _LoginScreenState extends State<LoginScreen> {
     });
   }
 
-  Future<void> _saveRememberedLogin(String username, String password) async {
+  Future<void> _saveRememberedLogin({
+    String? username,
+    String? password,
+  }) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_rememberLoginKey, _rememberLogin);
 
-    if (_rememberLogin) {
+    if (_rememberLogin && username != null && password != null) {
       await _secureStorage.write(key: _rememberedUsernameKey, value: username);
       await _secureStorage.write(key: _rememberedPasswordKey, value: password);
     } else {
@@ -108,7 +111,11 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _isLoading = true);
 
     try {
-      final loginResult = await _apiService.login(usernameInput, passwordInput);
+      final loginResult = await _apiService.login(
+        usernameInput,
+        passwordInput,
+        rememberMe: _rememberLogin,
+      );
 
       if (loginResult != null && mounted) {
         String role = loginResult['role'].toString();
@@ -127,10 +134,19 @@ class _LoginScreenState extends State<LoginScreen> {
           key: _biometricPasswordKey,
           value: passwordInput,
         );
-        await _saveRememberedLogin(usernameInput, passwordInput);
+        await _saveRememberedLogin(
+          username: usernameInput,
+          password: passwordInput,
+        );
 
         final userId = int.tryParse(loginResult['id']?.toString() ?? '');
-        AuthStateService().login(role, username, userId: userId);
+        await AuthStateService().login(
+          role,
+          username,
+          userId: userId,
+          rememberMe: _rememberLogin,
+        );
+        if (!mounted) return;
         _showCustomSnackBar(
           "Đăng nhập thành công với quyền $role!",
           Colors.green,
@@ -172,7 +188,10 @@ class _LoginScreenState extends State<LoginScreen> {
         setState(() => _isLoading = false);
         return;
       }
-      final loginResult = await _apiService.loginWithGoogle(idToken);
+      final loginResult = await _apiService.loginWithGoogle(
+        idToken,
+        rememberMe: _rememberLogin,
+      );
       if (loginResult != null && mounted) {
         String role = loginResult['role'].toString();
         String name =
@@ -180,14 +199,31 @@ class _LoginScreenState extends State<LoginScreen> {
             googleUser.displayName ??
             "Khách Google";
         final userId = int.tryParse(loginResult['id']?.toString() ?? '');
-        AuthStateService().login(role, name, userId: userId);
+        await _saveRememberedLogin();
+        await AuthStateService().login(
+          role,
+          name,
+          userId: userId,
+          rememberMe: _rememberLogin,
+        );
+        if (!mounted) return;
         _showCustomSnackBar("Đăng nhập Google thành công!", Colors.green);
         Navigator.pop(context);
       } else {
         _showCustomSnackBar("Đăng nhập Google thất bại!", Colors.red);
       }
     } catch (e) {
-      _showCustomSnackBar("Lỗi xác thực Google OAuth2: $e", Colors.red);
+      final errorText = e.toString();
+      if (errorText.contains('ApiException: 10')) {
+        _showCustomSnackBar(
+          'Google OAuth chưa khớp. Firebase cần đăng ký package '
+          'com.votricuong.mayhotel cùng SHA-1 của keystore ký ứng dụng; '
+          'sau đó tải lại google-services.json và build lại app.',
+          Colors.red,
+        );
+      } else {
+        _showCustomSnackBar("Lỗi xác thực Google OAuth2: $e", Colors.red);
+      }
     } finally {
       if (mounted) {
         setState(() => _isLoading = false);
@@ -239,12 +275,22 @@ class _LoginScreenState extends State<LoginScreen> {
       }
 
       setState(() => _isLoading = true);
-      final loginResult = await _apiService.login(savedUsername, savedPassword);
+      final loginResult = await _apiService.login(
+        savedUsername,
+        savedPassword,
+        rememberMe: _rememberLogin,
+      );
       if (loginResult != null && mounted) {
         String role = loginResult['role'].toString();
         String name = loginResult['name']?.toString() ?? savedUsername;
         final userId = int.tryParse(loginResult['id']?.toString() ?? '');
-        AuthStateService().login(role, name, userId: userId);
+        await AuthStateService().login(
+          role,
+          name,
+          userId: userId,
+          rememberMe: _rememberLogin,
+        );
+        if (!mounted) return;
         _showCustomSnackBar(
           "Đăng nhập sinh trắc học thành công!",
           Colors.green,

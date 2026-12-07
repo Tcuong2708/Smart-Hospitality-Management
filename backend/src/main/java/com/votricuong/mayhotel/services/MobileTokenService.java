@@ -21,6 +21,7 @@ import java.util.Map;
 @Service
 public class MobileTokenService {
     public static final long EXPIRES_IN_SECONDS = 8 * 60 * 60;
+    public static final long REMEMBERED_EXPIRES_IN_SECONDS = 3650L * 24 * 60 * 60;
     private static final Logger log = LoggerFactory.getLogger(MobileTokenService.class);
     private static final Base64.Encoder URL_ENCODER = Base64.getUrlEncoder().withoutPadding();
     private static final Base64.Decoder URL_DECODER = Base64.getUrlDecoder();
@@ -42,6 +43,10 @@ public class MobileTokenService {
     }
 
     public String issue(User user) {
+        return issue(user, false);
+    }
+
+    public String issue(User user, boolean rememberMe) {
         if (user == null || user.getId() == null) {
             throw new IllegalArgumentException("Không thể cấp token cho tài khoản không hợp lệ");
         }
@@ -53,7 +58,7 @@ public class MobileTokenService {
             payload.put("roleId", user.getRoleId() == null ? 5L : user.getRoleId());
             payload.put("role", user.getRole());
             payload.put("iat", now);
-            payload.put("exp", now + EXPIRES_IN_SECONDS);
+            payload.put("exp", now + (rememberMe ? REMEMBERED_EXPIRES_IN_SECONDS : EXPIRES_IN_SECONDS));
             String body = encodeJson(payload);
             String unsigned = header + "." + body;
             return unsigned + "." + URL_ENCODER.encodeToString(sign(unsigned));

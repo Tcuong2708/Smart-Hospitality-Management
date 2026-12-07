@@ -17,6 +17,7 @@ class _ServiceOrderScreenState extends State<ServiceOrderScreen> {
   final Map<int, Map<String, dynamic>> _cart = {};
   bool _isLoading = true;
   bool _isSubmittingOrder = false;
+  String? _loadError;
 
   @override
   void initState() {
@@ -25,10 +26,23 @@ class _ServiceOrderScreenState extends State<ServiceOrderScreen> {
   }
 
   Future<void> _fetchServices() async {
-    final list = await _apiProvider.getServices();
-    if (mounted) {
+    setState(() {
+      _isLoading = true;
+      _loadError = null;
+    });
+    try {
+      final list = await _apiProvider.getServices();
+      if (!mounted) return;
       setState(() {
         _services = list;
+        _isLoading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loadError = error is HotelApiException
+            ? error.message
+            : 'Không thể tải danh sách dịch vụ.';
         _isLoading = false;
       });
     }
@@ -313,6 +327,26 @@ class _ServiceOrderScreenState extends State<ServiceOrderScreen> {
           Expanded(
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
+                : _loadError != null
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(_loadError!, textAlign: TextAlign.center),
+                          const SizedBox(height: 12),
+                          OutlinedButton.icon(
+                            onPressed: _fetchServices,
+                            icon: const Icon(Icons.refresh),
+                            label: const Text('Thử tải lại'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : _services.isEmpty
+                ? const Center(child: Text('Chưa có dịch vụ khả dụng.'))
                 : GridView.builder(
                     padding: const EdgeInsets.all(16),
                     gridDelegate:
