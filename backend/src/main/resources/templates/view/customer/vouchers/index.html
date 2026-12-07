@@ -20,6 +20,8 @@
                     <i class="fa-solid fa-chevron-right"></i>
                     <span>Ưu đãi của tôi</span>
                 </div>
+                <input th:if="${_csrf != null}" type="hidden" id="voucherCsrfToken"
+                    th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
 
                 <!-- ============ PRIVATE ============ -->
                 <div class="vc-section">
@@ -57,9 +59,9 @@
 
                             <div class="vc-code-row">
                                 <div class="vc-code" th:text="${v.code}">CODE</div>
-                                <button type="button" class="vc-copy-btn" th:attr="data-code=${v.code}">
-                                    <i class="bi bi-clipboard"></i> Sao chép
-                                </button>
+                                <span class="vc-received-badge">
+                                    <i class="bi bi-check-circle-fill"></i> Đã nhận
+                                </span>
                             </div>
 
                             <div class="vc-footer">
@@ -113,9 +115,15 @@
 
                             <div class="vc-code-row">
                                 <div class="vc-code" th:text="${v.code}">CODE</div>
-                                <button type="button" class="vc-copy-btn" th:attr="data-code=${v.code}">
-                                    <i class="bi bi-clipboard"></i> Sao chép
+                                <button type="button" class="vc-claim-btn"
+                                    th:if="${claimedPromotionIds == null or !claimedPromotionIds.contains(v.id)}"
+                                    th:attr="data-promotion-id=${v.id}">
+                                    <i class="bi bi-gift"></i> Nhận
                                 </button>
+                                <span class="vc-received-badge"
+                                    th:if="${claimedPromotionIds != null and claimedPromotionIds.contains(v.id)}">
+                                    <i class="bi bi-check-circle-fill"></i> Đã nhận
+                                </span>
                             </div>
 
                             <div class="vc-footer">
@@ -165,23 +173,28 @@
 
                 document.addEventListener('DOMContentLoaded', function () {
 
-                    document.querySelectorAll('.vc-copy-btn').forEach(function (btn) {
+                    document.querySelectorAll('.vc-claim-btn').forEach(function (btn) {
                         btn.addEventListener('click', async function () {
-                            var code = btn.dataset.code;
-                            if (!code) return;
-
+                            var promotionId = btn.dataset.promotionId;
+                            if (!promotionId) return;
+                            btn.disabled = true;
                             try {
-                                await navigator.clipboard.writeText(code);
-                                var original = btn.innerHTML;
-                                btn.classList.add('copied');
-                                btn.innerHTML = '<i class="bi bi-check-lg"></i> Đã chép';
-                                showToast('Đã sao chép mã ' + code);
-                                setTimeout(function () {
-                                    btn.classList.remove('copied');
-                                    btn.innerHTML = original;
-                                }, 1800);
-                            } catch (err) {
-                                showToast('Không thể sao chép', 'danger');
+                                var headers = { 'Accept': 'application/json' };
+                                var csrf = document.getElementById('voucherCsrfToken');
+                                if (csrf) headers['X-CSRF-TOKEN'] = csrf.value;
+                                var response = await fetch('/customer/vouchers/' + promotionId + '/claim', {
+                                    method: 'POST',
+                                    headers: headers
+                                });
+                                var result = await response.json();
+                                if (!response.ok || result.success !== true) {
+                                    throw new Error(result.message || 'Không thể nhận mã ưu đãi.');
+                                }
+                                btn.outerHTML = '<span class="vc-received-badge"><i class="bi bi-check-circle-fill"></i> Đã nhận</span>';
+                                showToast(result.message || 'Đã nhận mã ưu đãi.');
+                            } catch (error) {
+                                btn.disabled = false;
+                                showToast(error.message || 'Không thể nhận mã ưu đãi.', 'danger');
                             }
                         });
                     });

@@ -6,10 +6,16 @@ import com.votricuong.mayhotel.documents.User;
 import com.votricuong.mayhotel.repositories.CustomerPromotionRepository;
 import com.votricuong.mayhotel.repositories.CustomerRepository;
 import com.votricuong.mayhotel.repositories.PromotionRepository;
+import com.votricuong.mayhotel.services.PromotionService;
 import jakarta.servlet.http.HttpSession;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 
 import java.util.Date;
@@ -17,6 +23,9 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Controller
 @RequestMapping("/customer/vouchers")
@@ -25,12 +34,15 @@ public class CustomerVoucherController extends BaseController {
     private final CustomerPromotionRepository assignments;
     private final PromotionRepository promotions;
     private final CustomerRepository customers;
+    private final PromotionService promotionService;
 
     public CustomerVoucherController(CustomerPromotionRepository assignments,
-                                     PromotionRepository promotions, CustomerRepository customers) {
+                                     PromotionRepository promotions, CustomerRepository customers,
+                                     PromotionService promotionService) {
         this.assignments = assignments;
         this.promotions = promotions;
         this.customers = customers;
+        this.promotionService = promotionService;
     }
 
     @GetMapping
@@ -49,19 +61,44 @@ public class CustomerVoucherController extends BaseController {
                     && !assignment.getPromotionCode().isBlank()) {
                 promotion = promotions.findByCodeIgnoreCase(assignment.getPromotionCode().trim()).orElse(null);
             }
-            if (promotion != null && valid(promotion, now)) {
+            if (promotion != null && "PRIVATE".equalsIgnoreCase(promotion.getVisibility())
+                    && valid(promotion, now)) {
                 privateVoucherMap.putIfAbsent(promotion.getId(), promotion);
             }
         });
         List<Promotion> privateVouchers = List.copyOf(privateVoucherMap.values());
-        List<Promotion> publicVouchers = promotions.findAll().stream()
-                .filter(item -> !"PRIVATE".equalsIgnoreCase(item.getVisibility()))
+        Set<Long> claimedPromotionIds = assignments.findByCustomerId(customer.getId()).stream()
+                .map(assignment -> assignment.getPromotionId())
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toSet());
+        List<Promotion> publicVouchers = promotionService.activePublicPromotions().stream()
                 .filter(item -> item.getCode() != null && !item.getCode().isBlank())
+                .filter(item -> item.getMaxUses() == null
+                        || (item.getUsedCount() == null ? 0 : item.getUsedCount()) < item.getMaxUses())
                 .filter(item -> valid(item, now)).toList();
         setPageTitle(model, "Ưu đãi của tôi");
         model.addAttribute("privateVouchers", privateVouchers);
         model.addAttribute("publicVouchers", publicVouchers);
+        model.addAttribute("claimedPromotionIds", claimedPromotionIds);
         return "view/customer/vouchers/index";
+    }
+
+    @PostMapping("/{promotionId}/claim")
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> claim(@PathVariable Long promotionId, HttpSession session) {
+        Customer customer = currentCustomer(session);
+        if (customer == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of("success", false, "message", "Đăng nhập để nhận mã ưu đãi."));
+        }
+        try {
+            boolean claimed = promotionService.claimPublicVoucher(promotionId, customer.getId());
+            return ResponseEntity.ok(Map.of("success", true, "alreadyClaimed", !claimed,
+                    "message", claimed ? "Đã nhận mã ưu đãi vào ví của bạn."
+                            : "Mã này đã có trong ví ưu đãi của bạn."));
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", ex.getMessage()));
+        }
     }
 
     private boolean valid(Promotion item, Date now) {

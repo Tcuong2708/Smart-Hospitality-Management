@@ -44,7 +44,7 @@ class _ServiceStaffOrderScreenState extends State<ServiceStaffOrderScreen> {
       _loadError = null;
     });
     try {
-      final services = await _api.getServices();
+      final services = await _api.getServiceStaffServices();
       final bookings = await _api.getServiceStaffEligibleBookings();
       if (!mounted) return;
       setState(() {

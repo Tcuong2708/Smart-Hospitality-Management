@@ -23,6 +23,8 @@ class PermissionRouteResolverTests {
     @Test
     void serviceStaffTicketsKeepStaffOnlyPermissions() {
         assertEquals("MOBILE.SERVICE.VIEW",
+                resolve("GET", "/api/v1/mobile/service-staff/services"));
+        assertEquals("MOBILE.SERVICE.VIEW",
                 resolve("GET", "/api/v1/mobile/service-staff/tickets"));
         assertEquals("MOBILE.SERVICE.UPDATE",
                 resolve("PATCH", "/api/v1/mobile/service-staff/tickets/10/status"));

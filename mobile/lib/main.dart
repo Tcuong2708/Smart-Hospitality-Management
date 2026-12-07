@@ -24,6 +24,12 @@ void main() async {
     debugPrint("Không tìm thấy file .env: $e");
   }
 
+  try {
+    await AuthStateService().restoreRememberedSession();
+  } catch (error) {
+    debugPrint('Không thể khôi phục phiên đăng nhập đã ghi nhớ: $error');
+  }
+
   if (kDebugMode &&
       dotenv.env['ALLOW_BAD_CERTIFICATES']?.trim().toLowerCase() == 'true') {
     HttpOverrides.global = MyHttpOverrides();

@@ -610,15 +610,43 @@ class HotelApiProvider {
   }
 
   Future<List<dynamic>> getServices() async {
+    return _loadServices("/api/v1/mobile/services", "Lỗi tải danh sách dịch vụ");
+  }
+
+  Future<List<dynamic>> getServiceStaffServices() async {
+    return _loadServices(
+      "/api/v1/mobile/service-staff/services",
+      "Lỗi tải danh sách dịch vụ cho quầy dịch vụ",
+    );
+  }
+
+  Future<List<dynamic>> _loadServices(String path, String operation) async {
     try {
-      final response = await _dio.get("/api/v1/mobile/services");
-      if (response.statusCode == 200) {
-        return response.data['data'] ?? [];
+      final response = await _dio.get(path);
+      final body = response.data;
+      if (response.statusCode == 200 && body is Map && body['data'] is List) {
+        return (body['data'] as List)
+            .whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
+            .toList();
       }
-      return [];
-    } catch (e) {
-      _handleError("Lỗi tải danh sách dịch vụ", e);
-      return [];
+      if (response.statusCode == 200 && body is List) {
+        return body
+            .whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
+            .toList();
+      }
+      final message = body is Map
+          ? body['message']?.toString()
+          : null;
+      throw HotelApiException(
+        message ?? "Máy chủ trả về dữ liệu danh sách dịch vụ không hợp lệ.",
+      );
+    } on DioException catch (error) {
+      _handleError(operation, error);
+      throw HotelApiException(
+        _extractApiMessage(error, "Không thể tải danh sách dịch vụ."),
+      );
     }
   }
 
@@ -863,21 +891,7 @@ class HotelApiProvider {
   // =========================================================================
 
   Future<List<Map<String, dynamic>>> getAllServices() async {
-    try {
-      final res = await _dio.get('/api/v1/mobile/services');
-      if (res.statusCode == 200) {
-        final Map<String, dynamic> responseData = res.data;
-        if (responseData['data'] != null) {
-          final List<dynamic> dataList = responseData['data'];
-          return dataList.cast<Map<String, dynamic>>();
-        }
-        return [];
-      }
-      throw Exception('Get services failed status code: ${res.statusCode}');
-    } catch (e) {
-      _handleError("Get services error", e);
-      throw Exception('Get services error: $e');
-    }
+    return (await getServices()).cast<Map<String, dynamic>>();
   }
 
   Future<Map<String, dynamic>> addServiceToBooking({

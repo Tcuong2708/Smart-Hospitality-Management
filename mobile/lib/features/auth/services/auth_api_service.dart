@@ -8,11 +8,19 @@ class AuthApiService {
 
   /// 1. Đăng nhập qua API
   /// Trả về một Map chứa: { 'id', 'name', 'role' } nếu thành công
-  Future<Map<String, dynamic>?> login(String username, String password) async {
+  Future<Map<String, dynamic>?> login(
+    String username,
+    String password, {
+    bool rememberMe = false,
+  }) async {
     try {
       final response = await _dio.post(
         "/api/v1/mobile/auth/login",
-        data: {"TenDangNhap": username, "MatKhau": password},
+        data: {
+          "TenDangNhap": username,
+          "MatKhau": password,
+          "rememberMe": rememberMe.toString(),
+        },
       );
 
       if (response.statusCode == 200 && response.data != null) {
@@ -168,12 +176,16 @@ class AuthApiService {
   }
 
   /// 8. Đăng nhập hoặc Tự động đăng ký qua Google OAuth2 Token
-  Future<Map<String, dynamic>?> loginWithGoogle(String idToken) async {
+  Future<Map<String, dynamic>?> loginWithGoogle(
+    String idToken, {
+    bool rememberMe = false,
+  }) async {
     try {
       final response = await _dio.post(
         "/api/v1/mobile/auth/google-login",
         data: {
           "IdToken": idToken, // Gửi chuỗi Token mã hóa của Google
+          "rememberMe": rememberMe.toString(),
         },
       );
 

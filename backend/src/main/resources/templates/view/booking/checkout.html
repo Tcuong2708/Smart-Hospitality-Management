@@ -5,7 +5,7 @@
 <head>
     <title th:text="${pageTitle} ?: 'Xác nhận đặt phòng — MAY HOTEL'">Xác nhận đặt phòng</title>
     <th:block layout:fragment="additional-css">
-        <link rel="stylesheet" th:href="@{/css/booking.css(v='20261028-5')}">
+        <link rel="stylesheet" th:href="@{/css/booking.css(v='20261207-3')}">
         <link rel="preconnect" href="https://fonts.googleapis.com">
         <link
             href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Playfair+Display:ital,wght@0,600;0,700;1,400;1,700&display=swap"
@@ -46,7 +46,8 @@
                 </div>
 
                 <form th:action="@{/booking/process-checkout}" method="post" id="mhCheckoutForm">
-                    <input th:if="${_csrf != null}" type="hidden" th:name="${_csrf.parameterName}"
+                    <input th:if="${_csrf != null}" type="hidden" id="mhVoucherCsrfToken"
+                        th:name="${_csrf.parameterName}"
                         th:value="${_csrf.token}">
 
                     <div class="mh-co-layout">
@@ -397,9 +398,10 @@
                                                 đ</strong>
                                         </div>
 
-                                        <div class="mh-co-price-row mh-co-price-discount"
-                                            th:if="${promotionDiscount != null and promotionDiscount > 0}">
-                                            <span th:text="${promotionName != null ? 'Khuyến mãi: ' + promotionName : 'Khuyến mãi'}">Khuyến mãi</span>
+                                        <div class="mh-co-price-row mh-co-price-discount" id="mhPromotionDiscountRow"
+                                            th:style="${promotionDiscount != null and promotionDiscount > 0 ? 'display:flex' : 'display:none'}">
+                                            <span id="mhPromotionName"
+                                                th:text="${promotionName != null ? 'Khuyến mãi: ' + promotionName : 'Khuyến mãi'}">Khuyến mãi</span>
                                             <strong id="mhPromotionDiscount"
                                                 th:text="${'- ' + #numbers.formatDecimal(promotionDiscount, 0, 'POINT', 0, 'COMMA') + ' đ'}">- 0 đ</strong>
                                         </div>
@@ -438,10 +440,36 @@
 
                                         <!-- Voucher -->
                                         <div class="mh-co-voucher">
-                                            <label for="mhVoucher"><i class="ic ic-ticket"></i> Mã voucher</label>
-                                            <input type="text" name="voucherCode" id="mhVoucher" maxlength="50"
-                                                placeholder="Nhập mã nếu có" autocomplete="off">
+                                            <label><i class="ic ic-ticket"></i> Ưu đãi</label>
+                                            <button type="button" class="mh-co-voucher-picker" id="mhVoucherPicker"
+                                                aria-expanded="false" aria-controls="mhVoucherPanel">
+                                                <span class="mh-co-voucher-picker-icon"><i class="fa-solid fa-ticket"></i></span>
+                                                <span class="mh-co-voucher-picker-copy">
+                                                    <strong id="mhVoucherPickerTitle">Chọn mã giảm giá</strong>
+                                                    <small id="mhVoucherPickerDetail">Chỉ áp dụng một ưu đãi cho đơn đặt phòng</small>
+                                                </span>
+                                                <i class="fa-solid fa-chevron-down mh-co-voucher-picker-arrow"></i>
+                                            </button>
                                             <small id="mhVoucherMessage" style="display:none;margin-top:6px;"></small>
+                                            <div class="mh-voucher-inline-panel" id="mhVoucherPanel" hidden>
+                                                <p class="mh-voucher-dialog-note">
+                                                    Mã không đủ điều kiện sẽ bị làm mờ. Chỉ áp dụng một ưu đãi cho đơn đặt phòng.
+                                                </p>
+                                                <div class="mh-voucher-options" id="mhVoucherOptions" aria-live="polite">
+                                                    <div class="mh-voucher-options-loading">Đang tải mã ưu đãi...</div>
+                                                </div>
+                                                <div class="mh-voucher-manual-entry">
+                                                    <label for="mhVoucher">Hoặc nhập mã thủ công</label>
+                                                    <div class="mh-voucher-manual-controls">
+                                                        <input type="text" name="voucherCode" id="mhVoucher" maxlength="50"
+                                                            placeholder="Nhập mã giảm giá" autocomplete="off">
+                                                        <button type="button" class="mh-voucher-apply" id="mhVoucherApply">Dùng mã</button>
+                                                    </div>
+                                                </div>
+                                                <button type="button" class="mh-voucher-clear" id="mhVoucherClear">
+                                                    Bỏ mã, dùng ưu đãi tự động
+                                                </button>
+                                            </div>
                                         </div>
                                     </div>
 
@@ -480,6 +508,7 @@
                         </aside>
 
                     </div>
+
                 </form>
             </div>
         </div>
@@ -494,6 +523,7 @@
                                             ? currentBooking.loaiPhong.soNguoi : 2}]]*/ 2;
             window.MH_DICH_VU = /*[[${totalDichVu != null ? totalDichVu : 0}]]*/ 0;
             window.MH_PUBLIC_PROMOTION_DISCOUNT = /*[[${promotionDiscount != null ? promotionDiscount : 0}]]*/ 0;
+            window.MH_PUBLIC_PROMOTION_NAME = /*[[${promotionName != null ? promotionName : ''}]]*/ '';
             window.MH_TAX_RATE = 0.10;
         </script>
 
@@ -506,13 +536,27 @@
                 var elNhan = $('mhSumNgayNhan'), elTra = $('mhSumNgayTra'), elSoDem = $('mhSumSoDem');
                 var elTienPhong = $('mhSumTienPhong'), elTax = $('mhSumTax'), elTong = $('mhSumTong'), elQrAmount = $('mhCoQrAmount');
                 var elPointsDiscount = $('mhPointsDiscount');
+                var elPromotionRow = $('mhPromotionDiscountRow');
+                var elPromotionName = $('mhPromotionName');
+                var elPromotionDiscount = $('mhPromotionDiscount');
                 var elWarn = $('mhDateWarn');
                 var elGuestWarn = $('mhGuestWarn');
                 var pointsInput = $('mhPointsToUse');
                 var voucherInput = $('mhVoucher');
                 var voucherMessage = $('mhVoucherMessage');
+                var voucherPicker = $('mhVoucherPicker');
+                var voucherPickerTitle = $('mhVoucherPickerTitle');
+                var voucherPickerDetail = $('mhVoucherPickerDetail');
+                var voucherPanel = $('mhVoucherPanel');
+                var voucherOptionsList = $('mhVoucherOptions');
+                var voucherApplyButton = $('mhVoucherApply');
+                var voucherClearButton = $('mhVoucherClear');
                 var publicPromotionDiscount = Number(window.MH_PUBLIC_PROMOTION_DISCOUNT) || 0;
                 var voucherDiscount = publicPromotionDiscount;
+                var selectedPromotionName = window.MH_PUBLIC_PROMOTION_NAME || '';
+                var selectedVoucher = false;
+                var availableVoucherOptions = [];
+                var voucherOptionsLoaded = false;
                 var voucherTimer = null;
 
                 // Số khách
@@ -539,6 +583,187 @@
                 function addDays(d, n) { var x = new Date(d.getTime()); x.setDate(x.getDate() + n); return x; }
                 function fmtDate(d) { return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + '/' + d.getFullYear(); }
                 function fmtTien(n) { return Math.round(n).toLocaleString('vi-VN') + ' đ'; }
+
+                function updateVoucherPicker() {
+                    if (!voucherPickerTitle || !voucherPickerDetail) return;
+                    var code = voucherInput ? voucherInput.value.trim() : '';
+                    if (selectedPromotionName) {
+                        voucherPickerTitle.textContent = 'Đang áp dụng: ' + selectedPromotionName;
+                        voucherPickerDetail.textContent = selectedVoucher && code
+                            ? 'Mã ' + code + ' · chỉ dùng một ưu đãi'
+                            : 'Ưu đãi tốt nhất · không cộng dồn mã';
+                    } else if (code) {
+                        voucherPickerTitle.textContent = 'Mã đang chọn: ' + code;
+                        voucherPickerDetail.textContent = 'Chỉ áp dụng một ưu đãi cho đơn đặt phòng';
+                    } else {
+                        voucherPickerTitle.textContent = 'Chọn mã giảm giá';
+                        voucherPickerDetail.textContent = 'Chỉ áp dụng một ưu đãi cho đơn đặt phòng';
+                    }
+                }
+
+                function discountLabel(option) {
+                    if (option.discountType === 'AMOUNT') {
+                        return fmtTien(Number(option.discountAmount) || 0);
+                    }
+                    return (Number(option.discountPercent) || 0) + '%';
+                }
+
+                function renderVoucherOptions() {
+                    if (!voucherOptionsList) return;
+                    voucherOptionsList.replaceChildren();
+                    if (!availableVoucherOptions.length) {
+                        var empty = document.createElement('div');
+                        empty.className = 'mh-voucher-options-empty';
+                        empty.textContent = 'Chưa có mã ưu đãi trong ví. Bạn có thể nhận mã công khai hoặc nhập mã thủ công.';
+                        voucherOptionsList.appendChild(empty);
+                        return;
+                    }
+
+                    availableVoucherOptions.forEach(function (option) {
+                        var code = String(option.code || '');
+                        var card = document.createElement('article');
+                        card.className = 'mh-voucher-option'
+                            + (option.visibility === 'PRIVATE' ? ' private' : ' public')
+                            + (option.eligible ? '' : ' ineligible')
+                            + (option.eligible && option.selected ? ' selected' : '');
+
+                        var header = document.createElement('span');
+                        header.className = 'mh-voucher-option-header';
+                        var title = document.createElement('strong');
+                        title.textContent = option.name || 'Ưu đãi MAY HOTEL';
+                        var discount = document.createElement('b');
+                        discount.textContent = discountLabel(option);
+                        header.append(title, discount);
+
+                        var description = document.createElement('span');
+                        description.className = 'mh-voucher-option-description';
+                        description.textContent = option.description
+                            || (option.visibility === 'PRIVATE' ? 'Ưu đãi dành riêng cho bạn' : 'Ưu đãi công khai');
+
+                        var codeLine = document.createElement('span');
+                        codeLine.className = 'mh-voucher-option-code';
+                        codeLine.textContent = code;
+
+                        var details = [];
+                        if (option.endDate) {
+                            var expiry = new Date(option.endDate + 'T00:00:00');
+                            if (!Number.isNaN(expiry.getTime())) {
+                                details.push('HSD: ' + fmtDate(expiry));
+                            }
+                        }
+                        if (Number(option.minimumOrderAmount) > 0) {
+                            details.push('Tối thiểu: ' + fmtTien(option.minimumOrderAmount));
+                        }
+                        var footer = document.createElement('span');
+                        footer.className = 'mh-voucher-option-footer';
+                        var eligibility = !option.eligible
+                            ? 'Chưa đủ điều kiện cho đơn này'
+                            : !option.selected
+                                ? 'Đủ điều kiện, nhưng ưu đãi tự động giảm nhiều hơn'
+                                : option.claimed ? 'Đã nhận · đủ điều kiện áp dụng'
+                                    : 'Đủ điều kiện áp dụng';
+                        footer.textContent = [eligibility].concat(details).join(' · ');
+
+                        var action = document.createElement('button');
+                        action.type = 'button';
+                        action.className = 'mh-voucher-option-action';
+                        if (option.claimable) {
+                            action.textContent = 'Nhận';
+                            action.addEventListener('click', function () {
+                                claimVoucher(option.id, action);
+                            });
+                        } else if (option.eligible && option.selected) {
+                            action.textContent = 'Dùng mã';
+                            action.addEventListener('click', function () {
+                                if (!voucherInput) return;
+                                voucherInput.value = code;
+                                updateVoucherPicker();
+                                closeVoucherPicker();
+                                refreshVoucherQuote();
+                            });
+                        } else {
+                            action.disabled = true;
+                            action.textContent = !option.eligible ? 'Chưa đủ điều kiện' : 'Ưu đãi tốt hơn đã chọn';
+                        }
+                        card.append(header, description, codeLine, footer, action);
+                        voucherOptionsList.appendChild(card);
+                    });
+                }
+
+                async function loadVoucherOptions() {
+                    if (!voucherOptionsList) return;
+                    voucherOptionsList.innerHTML = '<div class="mh-voucher-options-loading">Đang tải mã ưu đãi...</div>';
+                    try {
+                        var params = new URLSearchParams({
+                            ngayNhan: inNhan.value || '',
+                            ngayTra: inTra.value || ''
+                        });
+                        var response = await fetch('/booking/available-vouchers?' + params.toString(), {
+                            headers: { 'Accept': 'application/json' }
+                        });
+                        var result = await response.json();
+                        if (!response.ok || result.success !== true || !Array.isArray(result.data)) {
+                            throw new Error(result.message || 'Không thể tải mã ưu đãi.');
+                        }
+                        availableVoucherOptions = result.data;
+                        voucherOptionsLoaded = true;
+                        renderVoucherOptions();
+                    } catch (error) {
+                        voucherOptionsLoaded = false;
+                        voucherOptionsList.innerHTML = '';
+                        var errorMessage = document.createElement('div');
+                        errorMessage.className = 'mh-voucher-options-empty error';
+                        errorMessage.textContent = error.message || 'Không thể tải mã ưu đãi. Bạn có thể nhập mã thủ công.';
+                        voucherOptionsList.appendChild(errorMessage);
+                    }
+                }
+
+                function closeVoucherPicker() {
+                    if (!voucherPanel) return;
+                    voucherPanel.hidden = true;
+                    if (voucherPicker) voucherPicker.setAttribute('aria-expanded', 'false');
+                }
+
+                async function openVoucherPicker() {
+                    if (!voucherPanel) return;
+                    var isOpen = !voucherPanel.hidden;
+                    voucherPanel.hidden = isOpen;
+                    if (voucherPicker) voucherPicker.setAttribute('aria-expanded', isOpen ? 'false' : 'true');
+                    if (!isOpen && !voucherOptionsLoaded) await loadVoucherOptions();
+                }
+
+                async function claimVoucher(promotionId, button) {
+                    if (!promotionId || !button) return;
+                    button.disabled = true;
+                    button.textContent = 'Đang nhận...';
+                    try {
+                        var headers = { 'Accept': 'application/json' };
+                        var csrf = $('mhVoucherCsrfToken');
+                        if (csrf) headers['X-CSRF-TOKEN'] = csrf.value;
+                        var response = await fetch('/customer/vouchers/' + promotionId + '/claim', {
+                            method: 'POST',
+                            headers: headers
+                        });
+                        var result = await response.json();
+                        if (!response.ok || result.success !== true) {
+                            throw new Error(result.message || 'Không thể nhận mã ưu đãi.');
+                        }
+                        if (voucherMessage) {
+                            voucherMessage.textContent = result.message || 'Đã nhận mã ưu đãi.';
+                            voucherMessage.style.color = '#198754';
+                            voucherMessage.style.display = 'block';
+                        }
+                        await loadVoucherOptions();
+                    } catch (error) {
+                        button.disabled = false;
+                        button.textContent = 'Nhận';
+                        if (voucherMessage) {
+                            voucherMessage.textContent = error.message || 'Không thể nhận mã ưu đãi.';
+                            voucherMessage.style.color = '#c0392b';
+                            voucherMessage.style.display = 'block';
+                        }
+                    }
+                }
 
                 /* ========== Validate + warn số khách ========== */
                 function validateGuests() {
@@ -597,6 +822,16 @@
                     var tongTruocGiam = tienPhong + (Number(window.MH_DICH_VU) || 0);
 
                     var tong = Math.max(0, tongTruocGiam - voucherDiscount);
+                    if (elPromotionRow) elPromotionRow.style.display = voucherDiscount > 0 ? 'flex' : 'none';
+                    if (elPromotionName) {
+                        elPromotionName.textContent = selectedPromotionName
+                            ? 'Khuyến mãi: ' + selectedPromotionName
+                            : 'Khuyến mãi';
+                    }
+                    if (elPromotionDiscount) {
+                        elPromotionDiscount.textContent = '- ' + fmtTien(voucherDiscount);
+                    }
+                    updateVoucherPicker();
 
                     if (pointsInput) {
                         var points = Math.max(0, Number(pointsInput.value) || 0);
@@ -630,6 +865,8 @@
                     if (!voucherInput) return;
                     var code = voucherInput.value.trim();
                     voucherDiscount = publicPromotionDiscount;
+                    selectedPromotionName = window.MH_PUBLIC_PROMOTION_NAME || '';
+                    selectedVoucher = false;
                     if (!code) {
                         if (voucherMessage) voucherMessage.style.display = 'none';
                         render();
@@ -649,6 +886,8 @@
                         var result = await response.json();
                         if (result.valid) {
                             voucherDiscount = Number(result.discount) || 0;
+                            selectedPromotionName = result.promotionName || '';
+                            selectedVoucher = result.voucherSelected === true;
                             if (voucherMessage) {
                                 voucherMessage.textContent = result.message || 'Đã áp dụng voucher.';
                                 voucherMessage.style.color = '#198754';
@@ -684,19 +923,64 @@
                     }
                     render();
                     scheduleVoucherQuote();
+                    if (voucherPanel && !voucherPanel.hidden) {
+                        voucherOptionsLoaded = false;
+                        loadVoucherOptions();
+                    }
                 }
 
                 /* ========== Bind events ========== */
                 inNhan.min = toIso(new Date());
                 inNhan.addEventListener('change', onNhanChange);
                 inNhan.addEventListener('input', onNhanChange);
-                inTra.addEventListener('change', function () { render(); scheduleVoucherQuote(); });
-                inTra.addEventListener('input', function () { render(); scheduleVoucherQuote(); });
+                inTra.addEventListener('change', function () {
+                    render();
+                    scheduleVoucherQuote();
+                    if (voucherPanel && !voucherPanel.hidden) {
+                        voucherOptionsLoaded = false;
+                        loadVoucherOptions();
+                    }
+                });
+                inTra.addEventListener('input', function () {
+                    render();
+                    scheduleVoucherQuote();
+                });
 
                 if (pointsInput) pointsInput.addEventListener('input', render);
                 if (voucherInput) {
                     voucherInput.addEventListener('input', scheduleVoucherQuote);
                     voucherInput.addEventListener('change', refreshVoucherQuote);
+                    voucherInput.addEventListener('input', updateVoucherPicker);
+                    voucherInput.addEventListener('keydown', function (event) {
+                        if (event.key === 'Enter') {
+                            event.preventDefault();
+                            closeVoucherPicker();
+                            refreshVoucherQuote();
+                        }
+                    });
+                }
+                if (voucherPicker) voucherPicker.addEventListener('click', openVoucherPicker);
+                document.addEventListener('keydown', function (event) {
+                    if (event.key === 'Escape' && voucherPanel && !voucherPanel.hidden) closeVoucherPicker();
+                });
+                if (voucherApplyButton) {
+                    voucherApplyButton.addEventListener('click', function () {
+                        if (!voucherInput) return;
+                        if (!voucherInput.value.trim()) return;
+                        closeVoucherPicker();
+                        refreshVoucherQuote();
+                    });
+                }
+                if (voucherClearButton) {
+                    voucherClearButton.addEventListener('click', function () {
+                        if (voucherInput) voucherInput.value = '';
+                        voucherDiscount = publicPromotionDiscount;
+                        selectedPromotionName = window.MH_PUBLIC_PROMOTION_NAME || '';
+                        selectedVoucher = false;
+                        if (voucherMessage) voucherMessage.style.display = 'none';
+                        closeVoucherPicker();
+                        render();
+                    });
                 }
 
                 if (elAdults) elAdults.addEventListener('input', render);

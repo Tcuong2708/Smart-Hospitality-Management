@@ -486,7 +486,7 @@ class _MobileSelfCheckinScreenState extends State<MobileSelfCheckinScreen> {
 
   Future<bool> _renewExpiredSession() async {
     await HotelApiClient.instance.clearAccessToken();
-    AuthStateService().logout();
+    await AuthStateService().logout();
     if (!mounted) return false;
 
     _showMessage(

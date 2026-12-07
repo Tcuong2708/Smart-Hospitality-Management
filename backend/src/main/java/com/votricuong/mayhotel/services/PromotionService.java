@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.*;
 import java.security.SecureRandom;
+import java.util.stream.Collectors;
 
 @Service
 public class PromotionService {
@@ -71,6 +72,109 @@ public class PromotionService {
                 .filter(p -> p.getVisibility() == null || p.getVisibility().isBlank()
                         || "PUBLIC".equalsIgnoreCase(p.getVisibility()))
                 .toList();
+    }
+
+    public List<CheckoutVoucherOption> availableVoucherOptionsForCheckout(
+            double roomAmount, int roomCount, int guestCount, int nights,
+            Date bookingDate, Date stayDate, Long roomTypeId, Long customerId) {
+        List<Promotion> promotions = search(null, null, null);
+        List<CustomerPromotion> assignments = customerId == null ? List.of()
+                : customerPromotionRepository.findByCustomerId(customerId);
+        List<Promotion> options = availableVoucherOptions(promotions, assignments);
+        Set<Long> claimedIds = assignments.stream().map(CustomerPromotion::getPromotionId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Set<Long> usablePrivateIds = assignments.stream()
+                .filter(assignment -> "UNUSED".equalsIgnoreCase(assignment.getStatus()))
+                .map(CustomerPromotion::getPromotionId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Quote automatic = bestQuote(promotions, roomAmount, roomCount, guestCount, nights,
+                bookingDate, stayDate, roomTypeId, null, customerId, usablePrivateIds);
+
+        return options.stream().map(promotion -> {
+            Quote entered = bestQuote(promotions, roomAmount, roomCount, guestCount, nights,
+                    bookingDate, stayDate, roomTypeId, promotion.getCode(), customerId, usablePrivateIds);
+            boolean eligible = entered.promotion() != null
+                    && Objects.equals(entered.promotion().getId(), promotion.getId());
+            boolean selected = eligible && (automatic.promotion() == null
+                    || entered.discount() >= automatic.discount());
+            return new CheckoutVoucherOption(promotion, eligible, selected,
+                    claimedIds.contains(promotion.getId()));
+        }).toList();
+    }
+
+    private List<Promotion> availableVoucherOptions(List<Promotion> promotions,
+                                                    List<CustomerPromotion> assignments) {
+        Map<Long, Promotion> options = new LinkedHashMap<>();
+        promotions.stream()
+                .filter(promotion -> "ACTIVE".equalsIgnoreCase(effectiveStatus(promotion)))
+                .filter(promotion -> promotion.getVisibility() == null || promotion.getVisibility().isBlank()
+                        || "PUBLIC".equalsIgnoreCase(promotion.getVisibility()))
+                .filter(this::hasUsableCode)
+                .filter(promotion -> !isExhausted(promotion))
+                .forEach(promotion -> options.put(promotion.getId(), promotion));
+
+        if (!assignments.isEmpty()) {
+            assignments.stream().filter(assignment -> "UNUSED".equalsIgnoreCase(assignment.getStatus()))
+                    .forEach(assignment -> {
+                Promotion promotion = assignment.getPromotionId() == null
+                        ? null : promotions.stream()
+                        .filter(item -> Objects.equals(item.getId(), assignment.getPromotionId()))
+                        .findFirst().orElse(null);
+                if (promotion == null && assignment.getPromotionCode() != null
+                        && !assignment.getPromotionCode().isBlank()) {
+                    promotion = promotionRepository.findByCodeIgnoreCase(assignment.getPromotionCode().trim())
+                            .orElse(null);
+                }
+                if (promotion != null && "PRIVATE".equalsIgnoreCase(promotion.getVisibility())
+                        && "ACTIVE".equalsIgnoreCase(effectiveStatus(promotion))
+                        && hasUsableCode(promotion) && !isExhausted(promotion)) {
+                    options.putIfAbsent(promotion.getId(), promotion);
+                }
+                    });
+        }
+        return List.copyOf(options.values());
+    }
+
+    public synchronized boolean claimPublicVoucher(Long promotionId, Long customerId) {
+        if (customerId == null) {
+            throw new IllegalArgumentException("Đăng nhập để nhận mã ưu đãi.");
+        }
+        Promotion promotion = promotionRepository.findById(promotionId)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy mã ưu đãi."));
+        if (promotion.getVisibility() != null && !promotion.getVisibility().isBlank()
+                && !"PUBLIC".equalsIgnoreCase(promotion.getVisibility())) {
+            throw new IllegalArgumentException("Mã này không phải ưu đãi công khai để nhận.");
+        }
+        if (!"ACTIVE".equalsIgnoreCase(effectiveStatus(promotion))
+                || !hasUsableCode(promotion) || isExhausted(promotion)) {
+            throw new IllegalArgumentException("Mã ưu đãi đã hết hạn hoặc không còn khả dụng.");
+        }
+        if (customerPromotionRepository.existsByPromotionIdAndCustomerId(promotionId, customerId)) {
+            return false;
+        }
+
+        customerPromotionRepository.save(CustomerPromotion.builder()
+                .id(sequenceGeneratorService.generateSequence("gift_voucher_sequence"))
+                .customerId(customerId)
+                .promotionId(promotionId)
+                .promotionCode(promotion.getCode())
+                .status("UNUSED")
+                .assignedAt(new Date())
+                .build());
+        promotion.setAssignedCount((int) customerPromotionRepository.countByPromotionId(promotionId));
+        promotionRepository.save(promotion);
+        return true;
+    }
+
+    public record CheckoutVoucherOption(Promotion promotion, boolean eligible,
+                                       boolean selected, boolean claimed) {}
+
+    private boolean hasUsableCode(Promotion promotion) {
+        return promotion.getId() != null && promotion.getCode() != null && !promotion.getCode().isBlank();
+    }
+
+    private boolean isExhausted(Promotion promotion) {
+        return promotion.getMaxUses() != null
+                && number(promotion.getUsedCount(), 0) >= promotion.getMaxUses();
     }
 
     public Promotion save(Promotion promotion) {
@@ -172,7 +276,7 @@ public class PromotionService {
         return id == null ? Optional.empty() : promotionRepository.findById(id);
     }
 
-    public int sendToCustomers(Long promotionId, List<Long> customerIds) {
+    public synchronized SendResult sendToCustomers(Long promotionId, List<Long> customerIds) {
         Promotion promotion = promotionRepository.findById(promotionId)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy khuyến mãi."));
         if (!"PRIVATE".equalsIgnoreCase(promotion.getVisibility())) {
@@ -182,13 +286,15 @@ public class PromotionService {
             throw new IllegalArgumentException("Khuyến mãi riêng tư phải có mã.");
         }
         int sent = 0;
+        int alreadySent = 0;
         for (Long customerId : new LinkedHashSet<>(customerIds)) {
-            if (customerId == null
-                    || customerPromotionRepository.existsByPromotionIdAndCustomerId(promotionId, customerId)) {
-                continue;
-            }
+            if (customerId == null) continue;
             Customer customer = customerRepository.findById(customerId).orElse(null);
             if (customer == null) continue;
+            if (customerPromotionRepository.existsByPromotionIdAndCustomerId(promotionId, customerId)) {
+                alreadySent++;
+                continue;
+            }
             customerPromotionRepository.save(CustomerPromotion.builder()
                     .id(sequenceGeneratorService.generateSequence("gift_voucher_sequence"))
                     .customerId(customerId).promotionId(promotionId).promotionCode(promotion.getCode())
@@ -196,14 +302,24 @@ public class PromotionService {
             notificationService.create(customerId, customer.getUserId(), "PROMOTION_GIFTED",
                     "Bạn nhận được ưu đãi mới",
                     "Mã " + promotion.getCode() + " — " + promotion.getName()
-                            + ". Hạn dùng đến " + formatDate(promotion.getEndDate()) + ".",
+                            + ". Mã chỉ áp dụng 1 lần cho 1 lần đặt phòng và không thể dùng lại sau khi đặt phòng thành công."
+                            + " Hạn dùng đến " + formatDate(promotion.getEndDate()) + ".",
                     "bi-gift-fill", "/customer/vouchers");
             sent++;
         }
         promotion.setAssignedCount((int) customerPromotionRepository.countByPromotionId(promotionId));
         promotionRepository.save(promotion);
-        return sent;
+        return new SendResult(sent, alreadySent);
     }
+
+    public Set<Long> getAssignedCustomerIds(Long promotionId) {
+        return customerPromotionRepository.findByPromotionId(promotionId).stream()
+                .map(CustomerPromotion::getCustomerId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+    }
+
+    public record SendResult(int sent, int alreadySent) {}
 
     public boolean canCustomerUse(Long promotionId, Long customerId) {
         return promotionId != null && customerId != null
@@ -237,9 +353,44 @@ public class PromotionService {
     public Quote bestQuote(double roomAmount, int roomCount, int guestCount, int nights,
                            Date bookingDate, Date stayDate, Long roomTypeId, String voucherCode,
                            Long customerId) {
-        List<Promotion> candidates = search(null, null, null).stream()
+        return bestQuote(search(null, null, null), roomAmount, roomCount, guestCount, nights,
+                bookingDate, stayDate, roomTypeId, voucherCode, customerId);
+    }
+
+    public CheckoutQuote quoteForCheckout(double roomAmount, int roomCount, int guestCount, int nights,
+                                          Date bookingDate, Date stayDate, Long roomTypeId,
+                                          String voucherCode, Long customerId) {
+        List<Promotion> candidates = search(null, null, null);
+        Quote automatic = bestQuote(candidates, roomAmount, roomCount, guestCount, nights,
+                bookingDate, stayDate, roomTypeId, null, customerId);
+        if (voucherCode == null || voucherCode.isBlank()) {
+            return new CheckoutQuote(automatic, null);
+        }
+
+        Quote entered = bestQuote(candidates, roomAmount, roomCount, guestCount, nights,
+                bookingDate, stayDate, roomTypeId, voucherCode, customerId);
+        if (entered.promotion() == null) {
+            return new CheckoutQuote(automatic, null);
+        }
+        Quote selected = automatic.promotion() == null || entered.discount() >= automatic.discount()
+                ? entered : automatic;
+        return new CheckoutQuote(selected, entered);
+    }
+
+    private Quote bestQuote(List<Promotion> promotions, double roomAmount, int roomCount, int guestCount,
+                            int nights, Date bookingDate, Date stayDate, Long roomTypeId,
+                            String voucherCode, Long customerId) {
+        return bestQuote(promotions, roomAmount, roomCount, guestCount, nights, bookingDate, stayDate,
+                roomTypeId, voucherCode, customerId, null);
+    }
+
+    private Quote bestQuote(List<Promotion> promotions, double roomAmount, int roomCount, int guestCount,
+                            int nights, Date bookingDate, Date stayDate, Long roomTypeId,
+                            String voucherCode, Long customerId, Set<Long> usablePrivatePromotionIds) {
+        List<Promotion> candidates = promotions.stream()
                 .filter(p -> isEligible(p, roomAmount, roomCount, guestCount, nights,
-                        bookingDate, stayDate, roomTypeId, voucherCode, customerId))
+                        bookingDate, stayDate, roomTypeId, voucherCode, customerId,
+                        usablePrivatePromotionIds))
                 .toList();
         return candidates.stream()
                 .map(p -> new Quote(p, calculateDiscount(p, roomAmount, roomCount, nights),
@@ -248,6 +399,12 @@ public class PromotionService {
                         .thenComparing(q -> q.promotion().getPriority(),
                                 Comparator.nullsFirst(Comparator.naturalOrder())))
                 .orElse(new Quote(null, 0, "NONE"));
+    }
+
+    public record CheckoutQuote(Quote selected, Quote enteredVoucher) {
+        public boolean voucherValid() {
+            return enteredVoucher != null && enteredVoucher.promotion() != null;
+        }
     }
 
     public boolean reserveVoucher(Promotion promotion, Invoice invoice) {
@@ -299,7 +456,7 @@ public class PromotionService {
 
     private boolean isEligible(Promotion p, double roomAmount, int roomCount, int guests, int nights,
                                Date bookingDate, Date stayDate, Long roomTypeId, String voucherCode,
-                               Long customerId) {
+                               Long customerId, Set<Long> usablePrivatePromotionIds) {
         if (!"ACTIVE".equalsIgnoreCase(effectiveStatus(p))
                 || (p.getMaxUses() != null && number(p.getUsedCount(), 0) >= p.getMaxUses())
                 || (p.getMinimumOrderAmount() != null && roomAmount < p.getMinimumOrderAmount())
@@ -315,7 +472,10 @@ public class PromotionService {
             if (p.getCode() == null || !voucherCode.trim().equalsIgnoreCase(p.getCode().trim())) {
                 return false;
             }
-            if ("PRIVATE".equalsIgnoreCase(p.getVisibility()) && !canCustomerUse(p.getId(), customerId)) {
+            if ("PRIVATE".equalsIgnoreCase(p.getVisibility())
+                    && !(usablePrivatePromotionIds == null
+                        ? canCustomerUse(p.getId(), customerId)
+                        : usablePrivatePromotionIds.contains(p.getId()))) {
                 return false;
             }
         } else if ("VOUCHER".equalsIgnoreCase(normalizedType(p))) {

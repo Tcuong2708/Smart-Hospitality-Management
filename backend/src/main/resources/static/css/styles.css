@@ -6731,7 +6731,8 @@ textarea {
   word-break: break-all;
 }
 
-.vc-copy-btn {
+.vc-copy-btn,
+.vc-claim-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -6748,12 +6749,32 @@ textarea {
   flex-shrink: 0;
 }
 
-.vc-copy-btn:hover {
+.vc-copy-btn:hover,
+.vc-claim-btn:hover {
   background: var(--navy-soft);
 }
 
 .vc-copy-btn.copied {
   background: var(--success, #16a34a);
+}
+
+.vc-claim-btn:disabled {
+  opacity: .65;
+  cursor: wait;
+}
+
+.vc-received-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  color: #22734b;
+  background: #e9f7ef;
+  border: 1px solid #c8ead5;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 .vc-footer {
